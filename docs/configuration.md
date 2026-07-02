@@ -140,7 +140,7 @@ Environment equivalents are `WALOADER_CADDY_ENABLED` and
 | `notifications.enabled` | `false` | Enables configured adapter. | Disabled is a no-op; bad adapter reports configuration failure. | Yes |
 | `notifications.sender_email` | empty | Sender passed to adapter. | Required when enabled by applicable adapter. | No |
 | `notifications.cooldown_minutes` | `60` | Positive dedupe cooldown. | Invalid rejected. | Yes |
-| `notifications.adapter` | `null` | `null` or documented adapter identifier. | Unknown adapter fails validation/use. | No |
+| `notifications.adapter` | `null` | `null` or `corporate`. The latter uses the injected `send_mail(subject, sender, recipients, html_body)` adapter. | Unknown adapter and enabled corporate delivery without a sender fail validation; missing runtime wiring records a failed delivery. | No |
 | `runtime.stop_timeout_seconds` | `10.0` | Grace before verified force-stop. | Invalid rejected. | No |
 | `runtime.command_poll_seconds` | `1.0` | Controller command polling interval. | Invalid rejected. | No |
 | `runtime.controller_lease_seconds` | `30` | Positive stale-controller lease. | Invalid rejected. | No |

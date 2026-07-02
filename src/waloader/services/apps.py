@@ -5,8 +5,12 @@ from __future__ import annotations
 import sqlite3
 
 from waloader.db import AppRepository, AuditRepository, Database
-from waloader.domain import AppRecord, Role
-from waloader.services.authorization import AuthorizationError, Principal
+from waloader.domain import AppRecord, Role, RuntimeState
+from waloader.services.authorization import (
+    AuthorizationError,
+    AuthorizationService,
+    Principal,
+)
 from waloader.services.slugs import generate_slug
 
 
@@ -19,6 +23,7 @@ class AppService:
         self.database = database
         self.apps = AppRepository(database)
         self.audit = AuditRepository(database)
+        self.authorization = AuthorizationService(database)
 
     def create(
         self,
@@ -53,3 +58,48 @@ class AppService:
             details={"slug": slug},
         )
         return app
+
+    def set_authentication_required(
+        self,
+        *,
+        principal: Principal,
+        app_id: int,
+        required: bool,
+    ) -> AppRecord:
+        """Change the mandatory gate only while no child listener is running."""
+        self.authorization.require_app_owner(principal, app_id)
+        app = self.apps.get(app_id)
+        if app is None:
+            raise AppServiceError("app does not exist")
+        if app.observed_state in {
+            RuntimeState.STAGING,
+            RuntimeState.INSTALLING,
+            RuntimeState.TESTING,
+            RuntimeState.DEPLOYING,
+            RuntimeState.RUNNING,
+        }:
+            raise AppServiceError(
+                "stop the app before changing its authentication requirement"
+            )
+        with self.database.transaction(immediate=True) as connection:
+            connection.execute(
+                """
+                UPDATE apps
+                SET authentication_required = ?,
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE id = ?
+                """,
+                (required, app_id),
+            )
+            Database.touch_state(connection)
+        self.audit.record(
+            actor_id=principal.user_id,
+            action="app.authentication_change",
+            target_type="app",
+            target_id=str(app_id),
+            outcome="success",
+            details={"authentication_required": required},
+        )
+        result = self.apps.get(app_id)
+        assert result is not None
+        return result

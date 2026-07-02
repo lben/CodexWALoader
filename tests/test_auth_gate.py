@@ -42,6 +42,8 @@ def test_gate_launch_always_wraps_child_entrypoint(tmp_path: Path) -> None:
     context = json.loads(result.context_path.read_text())
     assert context["entrypoint"] == str(entrypoint)
     assert context["authentication_required"] is True
+    assert context["login_attempts"] == 5
+    assert context["login_window_minutes"] == 15
     assert result.environment["EXISTING"] == "preserved"
     assert result.environment["WALOADER_CONTEXT_FILE"] == str(result.context_path)
     assert result.command[-2:] == ("--server.baseUrlPath", "apps/positions")

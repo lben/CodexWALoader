@@ -198,3 +198,35 @@ This file is append-only. New entries are added at the end.
   defect is known.
 - Next action: implement Stage 7 app-user lifecycle, attachments, password
   operations, mandatory routing gate, mail adapters, and crash notifications.
+
+## 2026-07-02 — Stage 7: app users and crash notifications
+
+- Summary: Implemented centrally authorized app-user create/update/list,
+  deactivate/reactivate, soft-delete, observations, Argon2 reset, child
+  self-change, login throttling, authentication-version session revocation, and
+  immutable evidence attachments with confirmed rollback-safe deletion.
+  Completed the direct-listener mandatory wrapper contract and stop-before-auth
+  configuration changes. Added crash-only owner mail with grace, stable event
+  claims, deduplication, cooldown, safe HTML, failure recording, and controller
+  transition integration.
+- Files changed: app-user auth-version migration and service; SDK auth/context;
+  app/auth-gate/deployment/controller/config/notification services;
+  user/security/SDK/configuration/notification docs; tests; progress and log.
+- Tests added: scoped lifecycle and authorization, duplicate identities,
+  password reset and auth-version invalidation, throttling/window reset,
+  attachment paths/hashes/archive, auth-setting safety, mandatory wrapper on
+  public direct fallback, deployment-failure exclusion, real crash delivery,
+  duplicate/cooldown/grace suppression, HTML escaping, adapter failure, and
+  controller transition delivery.
+- Validation:
+  - `ruff format --check .` and `ruff check .` passed.
+  - `mypy src sdk/src` passed in strict mode.
+  - Safe suite passed: 145 tests, 1 integration skip, 1 previously green socket
+    test deselected, 85.06% coverage.
+  - Focused app-user/deployment/notification suite passed all 15 tests.
+  - `uv lock --check` passed with the repository-local uv cache.
+- Known issues: no Stage 7 severity-1/2 defect is known. The previously recorded
+  standalone SDK artifact rebuild and native Windows/Red Hat release checks
+  remain pending for available infrastructure.
+- Next action: implement Stage 8 backup/restore, retention, soft/hard app
+  deletion, maintenance locking/scheduling, CLI, and full recovery drill.

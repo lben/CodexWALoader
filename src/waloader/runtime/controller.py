@@ -13,6 +13,7 @@ from waloader.config import AppConfig
 from waloader.db import Database
 from waloader.domain import RuntimeState
 from waloader.platform import InstanceLock, LockUnavailable
+from waloader.services.notifications import CrashNotificationService
 from waloader.services.processes import ProcessManager
 
 
@@ -128,6 +129,7 @@ class Controller:
         processes: ProcessManager,
         handlers: dict[str, Callable[[RuntimeCommand], dict[str, object]]]
         | None = None,
+        notifications: CrashNotificationService | None = None,
     ) -> None:
         self.database = database
         self.config = config
@@ -136,6 +138,7 @@ class Controller:
         self.owner_id = uuid.uuid4().hex
         self.lock = InstanceLock(config.paths.data_dir / "controller.lock")
         self.handlers = handlers or {}
+        self.notifications = notifications
         self._started = False
 
     def start(self) -> None:
@@ -180,7 +183,13 @@ class Controller:
 
     def run_once(self) -> dict[int, RuntimeState]:
         self.heartbeat()
+        previous = self._runtime_states()
         reconciliation = self.processes.reconcile()
+        if self.notifications is not None:
+            for app_id, current in reconciliation.items():
+                prior = previous.get(app_id)
+                if prior is not None and prior is not current:
+                    self.notifications.observe_transition(app_id, prior, current)
         command = self.commands.claim_next()
         if command is not None:
             handler = self.handlers.get(command.command)
@@ -202,6 +211,18 @@ class Controller:
                 else:
                     self.commands.complete(command.id, success=True, result=result)
         return reconciliation
+
+    def _runtime_states(self) -> dict[int, RuntimeState]:
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT app_id, observed_state FROM runtime_processes
+                WHERE pid IS NOT NULL
+                """
+            ).fetchall()
+        return {
+            int(row["app_id"]): RuntimeState(str(row["observed_state"])) for row in rows
+        }
 
     def run_forever(self) -> None:
         self.start()

@@ -68,9 +68,18 @@ Authentication for a child app is not voluntary:
    public port does not bypass the wrapper.
 
 The runtime context fixes the app ID; users cannot supply another app ID to an
-SDK authentication call. Since uploaded code is trusted, this gate prevents
-configuration and accidental-code bypass. It is not a sandbox boundary against
-a malicious application deliberately starting another listener.
+SDK authentication call. The gate enforces configured throttling and rechecks
+active/deleted/authentication-version state on each run. When Caddy is disabled,
+the direct child listener still runs the fixed wrapper, so authentication does
+not depend on cooperative uploaded code. Since uploaded code is trusted, this
+gate prevents configuration and accidental-code bypass. It is not a sandbox
+boundary against a malicious application deliberately starting another
+listener.
+
+Changing an app's authentication requirement is allowed only while the app is
+not running or deploying. Its next launch receives the new immutable context;
+there is no interval in which a previously launched unguarded listener is
+silently reclassified as authenticated.
 
 ## HTTP and HTTPS
 

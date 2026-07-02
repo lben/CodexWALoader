@@ -41,5 +41,14 @@ from waloader_sdk.auth import require_login
 user = require_login()
 ```
 
-The child-user CRUD and password-management contract is completed in Stage 7.
-Dataset Concept APIs are completed in Stage 6.
+`change_password(current_password, new_password)` changes the signed-in child
+user's Argon2 password and advances their authentication version, revoking
+other child sessions. `logout()` clears the current child session and reruns
+the mandatory gate. Failed child logins are throttled using the immutable
+launcher context.
+
+## Dataset Concepts
+
+`waloader_sdk.datasets.load_dataset(concept)` scopes the query to the
+launcher's app ID and returns an empty DataFrame when the concept has no current
+upload. `show_no_data_message()` renders the standard italic empty state.

@@ -99,6 +99,22 @@ def test_invalid_port_layout(tmp_path: Path) -> None:
         load_config(path, environ={})
 
 
+def test_notification_adapter_validation(tmp_path: Path) -> None:
+    path = tmp_path / "waloader.toml"
+    path.write_text(
+        '[notifications]\nadapter = "unknown"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=r"notifications\.adapter"):
+        load_config(path, environ={})
+    path.write_text(
+        '[notifications]\nenabled = true\nadapter = "corporate"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=r"sender_email"):
+        load_config(path, environ={})
+
+
 def test_safe_dict_has_sections_and_derived_paths() -> None:
     value = load_config(environ={}).safe_dict()
     assert value["app"]["mode"] == "development"

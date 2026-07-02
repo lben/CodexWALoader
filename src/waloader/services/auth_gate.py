@@ -34,6 +34,8 @@ def create_gate_launch(
     authentication_required: bool,
     host: str,
     port: int,
+    login_attempts: int = 5,
+    login_window_minutes: int = 15,
     base_url_path: str = "",
     parent_environment: dict[str, str] | None = None,
 ) -> GateLaunch:
@@ -48,6 +50,8 @@ def create_gate_launch(
         raise AuthGateError("entrypoint must be a Python file")
     if app_id <= 0 or version <= 0:
         raise AuthGateError("app_id and version must be positive")
+    if login_attempts <= 0 or login_window_minutes <= 0:
+        raise AuthGateError("login throttle settings must be positive")
 
     runtime_dir.mkdir(parents=True, exist_ok=True)
     wrapper_path = runtime_dir / "waloader_gate.py"
@@ -64,6 +68,8 @@ def create_gate_launch(
         "entrypoint": str(resolved_entrypoint),
         "database_path": str(database_path),
         "authentication_required": authentication_required,
+        "login_attempts": login_attempts,
+        "login_window_minutes": login_window_minutes,
     }
     context_path.write_text(
         json.dumps(context, indent=2, sort_keys=True) + "\n",

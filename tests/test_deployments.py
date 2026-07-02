@@ -113,6 +113,7 @@ class FakeProcesses:
         self.current_version_id = current_version_id
         self.fail_versions = fail_versions or set()
         self.started: list[int] = []
+        self.start_arguments: list[dict[str, object]] = []
 
     def get(self, app_id: int) -> object | None:
         del app_id
@@ -122,8 +123,9 @@ class FakeProcesses:
         del app_id, timeout
         self.running = False
 
-    def start(self, *, version_id: int, **_kwargs: object) -> None:
+    def start(self, *, version_id: int, **kwargs: object) -> None:
         self.started.append(version_id)
+        self.start_arguments.append(kwargs)
         if version_id in self.fail_versions:
             raise RuntimeError(f"launch failed for {version_id}")
         self.current_version_id = version_id
@@ -261,6 +263,34 @@ def test_initial_deployment_promotes_only_after_health(tmp_path: Path) -> None:
         ).fetchone()[0]
     assert tuple(app) == (1, "running")
     assert deployment == "success"
+
+
+def test_authenticated_direct_listener_still_runs_mandatory_wrapper(
+    tmp_path: Path,
+) -> None:
+    database, config, principal, app_id, _prior = setup_app(tmp_path, prior=False)
+    with database.transaction(immediate=True) as connection:
+        connection.execute(
+            "UPDATE apps SET authentication_required = 1 WHERE id = ?",
+            (app_id,),
+        )
+    processes = FakeProcesses()
+    service(database, config, processes, {1}).deploy(
+        principal=principal,
+        app_id=app_id,
+        bundle_payload=b"bundle",
+        sdk_project_dir=Path("sdk"),
+    )
+    command = list(processes.start_arguments[0]["command"])
+    address_index = command.index("--server.address")
+    assert command[address_index + 1] == "0.0.0.0"
+    assert any(str(item).endswith("waloader_gate.py") for item in command)
+    assert not any(str(item).endswith("/source/app.py") for item in command)
+    environment = processes.start_arguments[0]["environment"]
+    assert isinstance(environment, dict)
+    context_path = Path(environment["WALOADER_CONTEXT_FILE"])
+    context = json.loads(context_path.read_text(encoding="utf-8"))
+    assert context["authentication_required"] is True
 
 
 def test_failed_update_restarts_prior_and_keeps_current(tmp_path: Path) -> None:

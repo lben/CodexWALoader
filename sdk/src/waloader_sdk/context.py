@@ -22,10 +22,12 @@ class RuntimeContext:
     entrypoint: Path
     database_path: Path
     authentication_required: bool
+    login_attempts: int = 5
+    login_window_minutes: int = 15
 
     @classmethod
     def from_mapping(cls, value: dict[str, Any]) -> RuntimeContext:
-        expected = {
+        required = {
             "app_id",
             "app_slug",
             "version",
@@ -34,7 +36,8 @@ class RuntimeContext:
             "database_path",
             "authentication_required",
         }
-        if set(value) != expected:
+        optional = {"login_attempts", "login_window_minutes"}
+        if not required.issubset(value) or set(value) - required - optional:
             raise RuntimeContextError(
                 "runtime context fields do not match SDK contract"
             )
@@ -54,6 +57,20 @@ class RuntimeContext:
             raise RuntimeContextError("app_slug must be nonempty")
         if not isinstance(value["authentication_required"], bool):
             raise RuntimeContextError("authentication_required must be boolean")
+        login_attempts = value.get("login_attempts", 5)
+        login_window_minutes = value.get("login_window_minutes", 15)
+        if (
+            not isinstance(login_attempts, int)
+            or isinstance(login_attempts, bool)
+            or login_attempts <= 0
+        ):
+            raise RuntimeContextError("login_attempts must be a positive integer")
+        if (
+            not isinstance(login_window_minutes, int)
+            or isinstance(login_window_minutes, bool)
+            or login_window_minutes <= 0
+        ):
+            raise RuntimeContextError("login_window_minutes must be a positive integer")
 
         source_dir = Path(_text(value, "source_dir")).resolve(strict=False)
         entrypoint = Path(_text(value, "entrypoint")).resolve(strict=False)
@@ -69,6 +86,8 @@ class RuntimeContext:
             entrypoint=entrypoint,
             database_path=Path(_text(value, "database_path")),
             authentication_required=value["authentication_required"],
+            login_attempts=login_attempts,
+            login_window_minutes=login_window_minutes,
         )
 
     @classmethod

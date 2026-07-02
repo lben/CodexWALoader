@@ -507,6 +507,30 @@ def load_config(
     ):
         raise ConfigError("ports.waloader_port must be outside the child app range")
 
+    notifications_enabled = _bool(
+        notifications.get("enabled", False),
+        "notifications.enabled",
+    )
+    notifications_sender = _text(
+        notifications.get("sender_email", ""),
+        "notifications.sender_email",
+        allow_empty=True,
+    )
+    notifications_adapter = _text(
+        notifications.get("adapter", "null"),
+        "notifications.adapter",
+    )
+    if notifications_adapter not in {"null", "corporate"}:
+        raise ConfigError("notifications.adapter must be one of: corporate, null")
+    if (
+        notifications_enabled
+        and notifications_adapter == "corporate"
+        and not notifications_sender
+    ):
+        raise ConfigError(
+            "notifications.sender_email is required for the corporate adapter"
+        )
+
     return AppConfig(
         mode=mode,
         public_base_url=public_base_url,
@@ -655,23 +679,13 @@ def load_config(
             ),
         ),
         notifications=NotificationsConfig(
-            enabled=_bool(
-                notifications.get("enabled", False),
-                "notifications.enabled",
-            ),
-            sender_email=_text(
-                notifications.get("sender_email", ""),
-                "notifications.sender_email",
-                allow_empty=True,
-            ),
+            enabled=notifications_enabled,
+            sender_email=notifications_sender,
             cooldown_minutes=_int(
                 notifications.get("cooldown_minutes", 60),
                 "notifications.cooldown_minutes",
             ),
-            adapter=_text(
-                notifications.get("adapter", "null"),
-                "notifications.adapter",
-            ),
+            adapter=notifications_adapter,
         ),
         runtime=RuntimeConfig(
             stop_timeout_seconds=_float(
