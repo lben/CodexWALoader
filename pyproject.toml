@@ -1,0 +1,90 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "waloader"
+version = "0.1.0"
+description = "Portable deployment platform for trusted Streamlit applications"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { file = "LICENSE" }
+authors = [{ name = "WALoader contributors" }]
+dependencies = [
+  "argon2-cffi>=23.1",
+  "duckdb>=1.2",
+  "filelock>=3.16",
+  "openpyxl>=3.1",
+  "packaging>=24.2",
+  "pandas>=2.2",
+  "plotly>=6.0",
+  "psutil>=6.1",
+  "pyarrow>=19.0",
+  "rich>=13.9",
+  "streamlit>=1.42",
+  "xlrd>=2.0",
+]
+
+[project.scripts]
+waloader = "waloader.cli:main"
+
+[dependency-groups]
+dev = [
+  "build>=1.2",
+  "mypy>=1.15",
+  "pandas-stubs>=2.2",
+  "pytest>=8.3",
+  "pytest-cov>=6.0",
+  "ruff>=0.9",
+  "types-psutil>=6.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["waloader*", "waloader_sdk*"]
+
+[tool.setuptools.package-data]
+waloader = ["py.typed"]
+waloader_sdk = ["py.typed"]
+
+[tool.pytest.ini_options]
+addopts = [
+  "--strict-config",
+  "--strict-markers",
+  "--cov=waloader",
+  "--cov=waloader_sdk",
+  "--cov-report=term-missing",
+  "--cov-fail-under=85",
+]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["waloader", "waloader_sdk"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = [
+  "if TYPE_CHECKING:",
+  "if __name__ == .__main__.:",
+  "raise NotImplementedError",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+extend-exclude = ["WALoaderInitialWriteup.txt"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "RUF", "SIM", "C4", "PTH"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["waloader", "waloader_sdk"]
+warn_unused_configs = true

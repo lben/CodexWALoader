@@ -1,0 +1,14 @@
+# WALoader example configuration.
+# Copy this file to config/waloader.toml for local use. The copied file is
+# ignored by Git.
+
+[app]
+# Runtime profile. Allowed values: "development" or "production".
+# Development enables developer-friendly diagnostics. Production enables
+# operator-facing safety warnings. Default: "development".
+mode = "development"
+
+[paths]
+# Root for all WALoader mutable state. Relative paths are resolved from the
+# process working directory. Default: "data".
+data_dir = "data"
