@@ -138,7 +138,7 @@ class CaddyService:
                 stdout=log,
                 stderr=log,
             )
-        identity = ProcessIdentity.capture(process.pid)
+        identity = ProcessIdentity.capture_stable(process.pid)
         self.metadata_path.write_text(
             json.dumps(asdict(identity), indent=2, sort_keys=True) + "\n",
             encoding="utf-8",

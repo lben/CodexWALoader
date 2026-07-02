@@ -167,3 +167,34 @@ This file is append-only. New entries are added at the end.
 - Known issues: no Stage 5 severity-1/2 defect is known.
 - Next action: implement Stage 6 Dataset Concepts, schema inference/diff,
   immutable replacement, and SDK dataset loading.
+
+## 2026-07-02 — Stage 6: Dataset Concepts
+
+- Summary: Added app-scoped normalized Dataset Concept CRUD, immutable
+  CSV/Parquet/XLSX/XLS versions, bounded schema inference, reusable schema and
+  sheet diffs, confirmation before incompatible replacement, serialized
+  pointer updates, deleted-data archival, and the app-scoped SDK loader with
+  its standard empty state. Hardened process identity capture for macOS
+  launch-time re-exec without weakening PID ownership verification.
+- Files changed: dataset migration/service/contract; standalone SDK dataset
+  module and format dependencies; process identity/start callers; database,
+  CLI, platform, process, and dataset tests; progress and log.
+- Tests added: every supported format, Excel sheet persistence and changes,
+  duplicate/invalid concept names, confirmed deletion with file archival,
+  missing/current SDK data, concurrent reader visibility, stale concurrent
+  replacement rejection, transient process inspection, and stable post-re-exec
+  process identity.
+- Validation:
+  - `ruff format --check .` and `ruff check .` passed.
+  - `mypy src sdk/src` passed in strict mode.
+  - Safe suite passed: 134 tests, 1 integration skip, 1 previously green socket
+    test deselected, 86.07% coverage.
+  - Focused dataset/platform/process suite passed all 16 selected tests.
+  - `uv lock --check` passed with the repository-local uv cache.
+- Known issues: standalone SDK rebuild was attempted but its uncached
+  `setuptools` build backend required package-index access, and escalation was
+  denied by the current Codex usage limit. Source/import/type/test validation
+  passed; artifact rebuild remains a release check. No Stage 6 severity-1/2
+  defect is known.
+- Next action: implement Stage 7 app-user lifecycle, attachments, password
+  operations, mandatory routing gate, mail adapters, and crash notifications.

@@ -31,6 +31,7 @@ def test_migrations_are_repeatable_and_integral(database: Database) -> None:
         "001_initial.sql",
         "002_version_environment.sql",
         "003_dependency_approvals.sql",
+        "004_dataset_current_version.sql",
     )
     assert database.integrity_check() == "ok"
     with database.connect() as connection:

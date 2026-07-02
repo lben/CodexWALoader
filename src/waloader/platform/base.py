@@ -7,6 +7,7 @@ import os
 import shutil
 import socket
 import subprocess
+import time
 from abc import ABC, abstractmethod
 from contextlib import suppress
 from dataclasses import dataclass
@@ -53,16 +54,55 @@ class ProcessIdentity:
             command_fingerprint=cls.fingerprint(command),
         )
 
-    def matches_live_process(self) -> bool:
-        try:
-            actual = self.capture(self.pid)
-        except ProcessOwnershipError:
-            return False
-        return (
-            abs(actual.create_time - self.create_time) < 0.001
-            and os.path.normcase(actual.executable) == os.path.normcase(self.executable)
-            and actual.command_fingerprint == self.command_fingerprint
+    @classmethod
+    def capture_stable(
+        cls,
+        pid: int,
+        *,
+        timeout: float = 1.0,
+        settle_delay: float = 0.05,
+        stable_for: float = 0.1,
+        poll_interval: float = 0.02,
+    ) -> ProcessIdentity:
+        """Capture after launch-time wrapper/re-exec identity changes settle."""
+        time.sleep(settle_delay)
+        deadline = time.monotonic() + timeout
+        current = cls.capture(pid)
+        stable_since = time.monotonic()
+        while time.monotonic() < deadline:
+            time.sleep(poll_interval)
+            observed = cls.capture(pid)
+            if observed != current:
+                current = observed
+                stable_since = time.monotonic()
+            elif time.monotonic() - stable_since >= stable_for:
+                return current
+        raise ProcessOwnershipError(
+            f"process {pid} identity did not stabilize within {timeout:g} seconds"
         )
+
+    def matches_live_process(
+        self,
+        *,
+        attempts: int = 3,
+        retry_delay: float = 0.01,
+    ) -> bool:
+        """Verify the complete identity, tolerating brief inspection races."""
+        for attempt in range(attempts):
+            try:
+                actual = self.capture(self.pid)
+            except ProcessOwnershipError:
+                actual = None
+            if actual is not None and (
+                abs(actual.create_time - self.create_time) < 0.001
+                and os.path.normcase(actual.executable)
+                == os.path.normcase(self.executable)
+                and actual.command_fingerprint == self.command_fingerprint
+            ):
+                return True
+            if attempt + 1 < attempts:
+                time.sleep(retry_delay)
+        return False
 
 
 class InstanceLock:

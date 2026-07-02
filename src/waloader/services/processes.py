@@ -53,7 +53,7 @@ class ProcessManager:
                 stderr=log,
             )
         try:
-            identity = ProcessIdentity.capture(process.pid)
+            identity = ProcessIdentity.capture_stable(process.pid)
         except ProcessOwnershipError:
             process.kill()
             raise

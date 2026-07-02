@@ -64,6 +64,31 @@ def test_process_identity_for_current_process() -> None:
     assert identity.matches_live_process()
 
 
+def test_process_identity_retries_transient_inspection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = ProcessIdentity(
+        pid=123,
+        create_time=10.0,
+        executable=sys.executable,
+        command_fingerprint="expected",
+    )
+    transient = ProcessIdentity(
+        pid=123,
+        create_time=10.0,
+        executable=sys.executable,
+        command_fingerprint="transient",
+    )
+    captures = iter((transient, expected))
+
+    def capture(_cls: type[ProcessIdentity], pid: int) -> ProcessIdentity:
+        assert pid == expected.pid
+        return next(captures)
+
+    monkeypatch.setattr(ProcessIdentity, "capture", classmethod(capture))
+    assert expected.matches_live_process(retry_delay=0)
+
+
 def test_native_adapter_launch_and_verified_termination(tmp_path: Path) -> None:
     adapter = current_platform()
     process = adapter.launch(
@@ -72,7 +97,7 @@ def test_native_adapter_launch_and_verified_termination(tmp_path: Path) -> None:
         env=dict(os.environ),
     )
     try:
-        identity = ProcessIdentity.capture(process.pid)
+        identity = ProcessIdentity.capture_stable(process.pid)
         assert identity.matches_live_process()
         adapter.terminate_owned(identity, timeout=2)
         assert process.poll() is not None

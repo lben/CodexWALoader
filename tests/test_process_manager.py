@@ -6,7 +6,7 @@ from pathlib import Path
 
 from waloader.db import AppRepository, Database, UserRepository
 from waloader.domain import Role, RuntimeState
-from waloader.platform import current_platform
+from waloader.platform import ProcessIdentity, current_platform
 from waloader.services.processes import ProcessManager
 
 
@@ -53,7 +53,10 @@ def test_start_mark_running_and_verified_stop(tmp_path: Path) -> None:
     assert runtime.identity.matches_live_process()
     assert manager.reconcile() == {app_id: RuntimeState.DEPLOYING}
     manager.mark_running(app_id)
-    assert manager.get(app_id).state is RuntimeState.RUNNING  # type: ignore[union-attr]
+    stored = manager.get(app_id)
+    assert stored is not None
+    assert stored.state is RuntimeState.RUNNING
+    assert stored.identity == ProcessIdentity.capture(stored.identity.pid)
     manager.stop(app_id, timeout=2)
     assert manager.get(app_id) is None
     with database.connect() as connection:
