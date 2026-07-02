@@ -145,3 +145,25 @@ This file is append-only. New entries are added at the end.
   unavailable on this Mac and remains an optional-infrastructure verification.
 - Next action: implement Stage 5 transactional deployment, health promotion,
   prior-version rollback, and failure injection.
+
+## 2026-07-02 — Stage 5: transactional deployment and rollback
+
+- Summary: Implemented one create/update/retry deployment transaction that
+  prepares without disrupting live state, retains stable update ports, uses
+  the mandatory gate, validates routing, switches only after preparation,
+  health-checks candidates, promotes atomically, and restarts the immutable
+  prior version after any post-switch failure.
+- Files changed: deployment service and documentation; deployment
+  failure-injection tests; progress and log.
+- Tests added: initial healthy promotion, unhealthy update rollback with
+  current-version preservation, candidate launch plus rollback launch failure,
+  Caddy reload failure without promotion, and preparation failure without
+  stopping the prior app. Stage 3 separately covers install/test failures.
+- Validation:
+  - `ruff format --check .`, `ruff check .`, and strict `mypy` passed.
+  - Safe suite passed: 125 tests, 1 integration skip, 1 previously green socket
+    test deselected, 86.24% coverage.
+  - Focused deployment suite passed all 5 failure/success scenarios.
+- Known issues: no Stage 5 severity-1/2 defect is known.
+- Next action: implement Stage 6 Dataset Concepts, schema inference/diff,
+  immutable replacement, and SDK dataset loading.
