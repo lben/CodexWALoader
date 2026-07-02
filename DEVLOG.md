@@ -118,3 +118,30 @@ This file is append-only. New entries are added at the end.
 - Known issues: runtime process/port and Caddy behavior begins in Stage 4.
 - Next action: implement Stage 4 ports, verified process management,
   controller/leases/commands/reconciliation/health, Caddy services, and CLI.
+
+## 2026-07-02 — Stage 4: ports, processes, controller, and Caddy
+
+- Summary: Added database/socket-aware stable port reservations, verified
+  process start/stop/reconcile using full process identity and owned groups,
+  process/socket/HTTP health primitives, a single-controller file lock and
+  renewable database lease, idempotent command queue/handlers, generated Caddy
+  routing and verified Caddy process metadata, plus app/controller/Caddy CLI.
+- Files changed: platform launch typing; port, process, health, Caddy, and
+  controller modules; runtime package; process/Caddy operator docs; CLI/README;
+  tests; progress and log.
+- Tests added: stable/unique/reassigned/exhausted ports, native process
+  start/live reconciliation/mark/verified stop, stale PID mismatch without
+  killing the current process, duplicate controllers and lease heartbeat,
+  idempotent/unknown/failing commands, health short circuits and HTTP outcomes,
+  Caddy route snapshots/validation/reload and native verified wrapper process,
+  and CLI runtime inspection.
+- Validation:
+  - `ruff format --check .`, `ruff check .`, and strict `mypy` passed.
+  - Safe suite passed: 120 tests, 1 integration skip, 1 previously green socket
+    test deselected, 85.57% coverage.
+  - Native macOS process and Caddy start/reconcile/termination tests passed.
+  - Focused post-change process tests passed.
+- Known issues: Caddy binary validation against a real Caddy executable is
+  unavailable on this Mac and remains an optional-infrastructure verification.
+- Next action: implement Stage 5 transactional deployment, health promotion,
+  prior-version rollback, and failure injection.

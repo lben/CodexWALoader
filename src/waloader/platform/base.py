@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import psutil
 from filelock import FileLock, Timeout
@@ -172,8 +173,8 @@ class PlatformAdapter(ABC):
         *,
         cwd: Path,
         env: dict[str, str],
-        stdout: int | None = subprocess.DEVNULL,
-        stderr: int | None = subprocess.DEVNULL,
+        stdout: int | BinaryIO | None = subprocess.DEVNULL,
+        stderr: int | BinaryIO | None = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
         """Launch an argument-vector command without a shell."""
         options = self.spawn_kwargs()

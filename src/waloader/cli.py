@@ -14,11 +14,14 @@ from waloader.config import ConfigError, load_config
 from waloader.db import Database, DatabaseError
 from waloader.paths import PathSafetyError, ensure_owned_directories
 from waloader.platform import current_platform
+from waloader.runtime import Controller, ControllerAlreadyRunning
 from waloader.services import (
     AuthenticationError,
     AuthenticationService,
     PasswordPolicyError,
 )
+from waloader.services.caddy import CaddyError, CaddyService
+from waloader.services.processes import ProcessManager, ProcessManagerError
 from waloader.services.uv import UvError, UvService
 
 
@@ -75,6 +78,33 @@ def _parser() -> argparse.ArgumentParser:
         help="Dry-run configured preflight packages.",
     )
     preflight.add_argument("--config", type=Path, default=None)
+
+    app = commands.add_parser("app", help="Inspect and operate child app processes.")
+    app_commands = app.add_subparsers(dest="app_command", required=True)
+    for name in ("list", "reconcile"):
+        command = app_commands.add_parser(name)
+        command.add_argument("--config", type=Path, default=None)
+    for name in ("status", "stop"):
+        command = app_commands.add_parser(name)
+        command.add_argument("slug")
+        command.add_argument("--config", type=Path, default=None)
+
+    caddy = commands.add_parser("caddy", help="Generate and operate Caddy routing.")
+    caddy_commands = caddy.add_subparsers(dest="caddy_command", required=True)
+    for name in ("generate", "validate", "start", "stop", "reload", "status"):
+        command = caddy_commands.add_parser(name)
+        command.add_argument("--config", type=Path, default=None)
+
+    controller = commands.add_parser(
+        "controller", help="Inspect or run the controller."
+    )
+    controller_commands = controller.add_subparsers(
+        dest="controller_command",
+        required=True,
+    )
+    for name in ("status", "run-once"):
+        command = controller_commands.add_parser(name)
+        command.add_argument("--config", type=Path, default=None)
     return parser
 
 
@@ -128,17 +158,124 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Created administrator {admin_user.username}.")
             return 0
         if args.command == "uv" and args.uv_command == "preflight":
-            result = UvService(config, current_platform()).preflight()
-            print(result.stdout or "uv preflight passed.")
+            uv_result = UvService(config, current_platform()).preflight()
+            print(uv_result.stdout or "uv preflight passed.")
+            return 0
+        if args.command in {"app", "caddy", "controller"}:
+            ensure_owned_directories(config.paths)
+            database = Database(config.paths.database_path)
+            database.migrate()
+            platform = current_platform()
+            processes = ProcessManager(database, platform)
+            if args.command == "app":
+                if args.app_command == "list":
+                    with database.connect() as connection:
+                        rows = connection.execute(
+                            """
+                            SELECT slug, desired_state, observed_state, allocated_port
+                            FROM apps WHERE deleted_at IS NULL ORDER BY slug
+                            """
+                        ).fetchall()
+                    print(json.dumps([dict(row) for row in rows], indent=2))
+                    return 0
+                if args.app_command == "reconcile":
+                    process_states = {
+                        str(key): value.value
+                        for key, value in processes.reconcile().items()
+                    }
+                    print(json.dumps(process_states, indent=2, sort_keys=True))
+                    return 0
+                with database.connect() as connection:
+                    app_row = connection.execute(
+                        "SELECT id, observed_state FROM apps "
+                        "WHERE slug = ? AND deleted_at IS NULL",
+                        (args.slug,),
+                    ).fetchone()
+                if app_row is None:
+                    raise ProcessManagerError("app does not exist")
+                if args.app_command == "stop":
+                    processes.stop(
+                        int(app_row["id"]),
+                        timeout=config.runtime.stop_timeout_seconds,
+                    )
+                    print(f"Stopped {args.slug}.")
+                else:
+                    runtime = processes.get(int(app_row["id"]))
+                    print(
+                        json.dumps(
+                            {
+                                "slug": args.slug,
+                                "state": app_row["observed_state"],
+                                "pid": runtime.identity.pid if runtime else None,
+                                "port": runtime.port if runtime else None,
+                            },
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    )
+                return 0
+            if args.command == "caddy":
+                service = CaddyService(database, config, platform)
+                if args.caddy_command == "generate":
+                    print(service.generate())
+                elif args.caddy_command == "validate":
+                    service.validate()
+                    print("Caddy configuration is valid.")
+                elif args.caddy_command == "reload":
+                    service.reload()
+                    print("Caddy configuration reloaded.")
+                elif args.caddy_command == "start":
+                    started_identity = service.start()
+                    print(f"Caddy started as PID {started_identity.pid}.")
+                elif args.caddy_command == "stop":
+                    service.stop(timeout=config.runtime.stop_timeout_seconds)
+                    print("Caddy stopped.")
+                else:
+                    current_identity = service.status()
+                    print(
+                        json.dumps(
+                            {
+                                "running": current_identity is not None,
+                                "pid": (
+                                    current_identity.pid if current_identity else None
+                                ),
+                            }
+                        )
+                    )
+                return 0
+            if args.controller_command == "status":
+                with database.connect() as connection:
+                    lease = connection.execute(
+                        "SELECT owner_id, heartbeat_at, expires_at "
+                        "FROM controller_leases WHERE name = 'controller'"
+                    ).fetchone()
+                print(
+                    json.dumps(dict(lease) if lease else {"running": False}, indent=2)
+                )
+                return 0
+            runtime_controller = Controller(database, config, processes)
+            runtime_controller.start()
+            try:
+                reconciliation = runtime_controller.run_once()
+            finally:
+                runtime_controller.close()
+            print(
+                json.dumps(
+                    {str(key): value.value for key, value in reconciliation.items()}
+                )
+            )
             return 0
     except ConfigError as exc:
         print(f"Configuration error: {exc}")
         return 2
     except (
         AuthenticationError,
+        CaddyError,
+        ControllerAlreadyRunning,
         DatabaseError,
         PasswordPolicyError,
         PathSafetyError,
+        ProcessManagerError,
         UvError,
     ) as exc:
         print(f"WALoader error: {exc}")

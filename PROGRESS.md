@@ -3,9 +3,9 @@
 ## Current state
 
 - Goal: `G001 — Implement and release WALoader`
-- Current stage: Stage 4 — Ports, processes, controller, and Caddy
+- Current stage: Stage 5 — Transactional deployment and recovery
 - Phase: ready to implement
-- Last completed stage: Stage 3 — Bundle, versions, dependencies, and uv
+- Last completed stage: Stage 4 — Ports, processes, controller, and Caddy
 
 ## Stage checklist
 
@@ -13,7 +13,7 @@
 - [x] Stage 1 — Configuration, paths, database, models, and adapters
 - [x] Stage 2 — Identity, authorization, audit, and SDK foundation
 - [x] Stage 3 — Bundle, versions, dependencies, and uv
-- [ ] Stage 4 — Ports, processes, controller, and Caddy
+- [x] Stage 4 — Ports, processes, controller, and Caddy
 - [ ] Stage 5 — Transactional deployment and recovery
 - [ ] Stage 6 — Dataset Concepts
 - [ ] Stage 7 — App users and notifications
@@ -24,14 +24,13 @@
 
 ## Active acceptance criteria
 
-- Implement transactional port reservations and verified process lifecycle.
-- Implement controller lock/lease, desired/observed state, idempotent commands,
-  reconciliation, and health primitives.
-- Implement generated Caddy configuration, validation, process wrapper, and CLI.
+- Implement the exact reusable deployment transaction for create/update/retry.
+- Promote only after health and restart the prior version on candidate failure.
+- Cover install, test, launch, health, rollback, and rollback-failure injection.
 
 ## Last validation
 
-Stage 3 passed on macOS 26.5.1 with Python 3.12.2:
+Stage 4 passed on macOS 26.5.1 with Python 3.12.2:
 
 ```text
 ./.venv/bin/ruff format --check .
@@ -39,22 +38,14 @@ Stage 3 passed on macOS 26.5.1 with Python 3.12.2:
 ./.venv/bin/mypy src
 ./.venv/bin/pytest
 ./.venv/bin/pytest -k 'not test_port_probe_detects_occupied_port'
-WALOADER_INTEGRATION_UV=... WALOADER_INTEGRATION_UV_CACHE=... \
-    ./.venv/bin/pytest tests/integration/test_real_uv_candidate.py \
-    -q --no-cov
-WALOADER_UV_BINARY=... WALOADER_PYTHON_BINARY=... \
-    WALOADER_UV_CACHE_DIR=... ./.venv/bin/waloader uv preflight
+./.venv/bin/pytest tests/test_process_manager.py --no-cov
 ```
 
-Result: formatting, lint, strict typing, and lock checks passed. The safe
-post-change suite passed 105 tests with 1 integration skip and 1 unchanged
-native socket test deselected, at 85.23% coverage. The real end-to-end bundle
-drill reconstructed an immutable version, generated a lock in its runtime
-copy, created/synced a child venv, built/installed the standalone SDK, and
-passed the uploaded child test. uv preflight passed. The unchanged native
-socket test had passed in the immediately preceding full native suite; a final
-rerun request was denied by the execution layer's temporary usage limit, not
-by test output.
+Result: formatting, lint, strict typing, and diff checks passed. The safe suite
+passed 120 tests with 1 integration skip and the unchanged native socket test
+deselected, at 85.57% coverage. Native macOS owned-process
+start/reconcile/stop and Caddy wrapper process tests passed. The actual socket
+occupation probe remains green from the earlier native suite.
 
 ## Known blockers
 

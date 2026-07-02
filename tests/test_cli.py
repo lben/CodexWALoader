@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from waloader.cli import main
+from waloader.db import AppRepository, Database, UserRepository
+from waloader.domain import Role
 from waloader.services.uv import CommandResult
 
 
@@ -129,3 +131,44 @@ def test_uv_preflight_command(
     )
     assert main(["uv", "preflight"]) == 0
     assert capsys.readouterr().out == "preflight ok\n"  # type: ignore[attr-defined]
+
+
+def test_runtime_and_caddy_inspection_commands(
+    tmp_path: Path,
+    capsys: object,
+) -> None:
+    data = tmp_path / "state"
+    config = tmp_path / "waloader.toml"
+    config.write_text(
+        f'[paths]\ndata_dir = "{data.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    database = Database(data / "waloader.db")
+    database.migrate()
+    owner = UserRepository(database).create(
+        username="owner",
+        email="owner@example.test",
+        role=Role.APP_OWNER,
+        password_hash="hash",
+    )
+    AppRepository(database).create(
+        owner_id=owner.id,
+        name="Sample",
+        slug="sample",
+    )
+    config_args = ["--config", str(config)]
+
+    assert main(["app", "list", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["slug"] == "sample"  # type: ignore[attr-defined]
+    assert main(["app", "status", "sample", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "created"  # type: ignore[attr-defined]
+    assert main(["app", "reconcile", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out) == {}  # type: ignore[attr-defined]
+    assert main(["controller", "status", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out) == {"running": False}  # type: ignore[attr-defined]
+    assert main(["controller", "run-once", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out) == {}  # type: ignore[attr-defined]
+    assert main(["caddy", "generate", *config_args]) == 0
+    assert "Caddyfile" in capsys.readouterr().out  # type: ignore[attr-defined]
+    assert main(["caddy", "status", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out)["running"] is False  # type: ignore[attr-defined]

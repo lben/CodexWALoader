@@ -74,6 +74,13 @@ waloader db migrate [--config PATH]
 waloader db status [--config PATH]
 waloader admin bootstrap --username NAME --email ADDRESS [--password-stdin]
 waloader uv preflight [--config PATH]
+waloader app list
+waloader app status APP_SLUG
+waloader app stop APP_SLUG
+waloader app reconcile
+waloader controller status
+waloader controller run-once
+waloader caddy generate|validate|start|status|reload|stop
 ```
 
 Additional operator commands are added in later implementation stages.
