@@ -1,14 +1,84 @@
 # WALoader example configuration.
-# Copy this file to config/waloader.toml for local use. The copied file is
-# ignored by Git.
+# Copy to config/waloader.toml for local use. That file is ignored by Git.
+# Values shown here are the built-in defaults.
 
 [app]
-# Runtime profile. Allowed values: "development" or "production".
-# Development enables developer-friendly diagnostics. Production enables
-# operator-facing safety warnings. Default: "development".
-mode = "development"
+mode = "development" # "development" or "production"; restart required.
+public_base_url = "" # Example: "https://tools.example.test"; empty derives locally.
 
 [paths]
-# Root for all WALoader mutable state. Relative paths are resolved from the
-# process working directory. Default: "data".
+# Root for all mutable state. Relative paths use the process working directory.
 data_dir = "data"
+
+[executables]
+# Names are resolved on PATH; absolute paths are also supported.
+python_binary = "python"
+uv_binary = "uv"
+caddy_binary = "caddy"
+
+[uv]
+# Opaque path only. WALoader passes it to uv and never reads its contents.
+config_file = ""
+# Empty is not allowed when explicitly set. Omit to derive data/uv-cache.
+cache_dir = "data/uv-cache"
+system_certs = true
+ssl_cert_file = ""
+ssl_cert_dir = ""
+allow_insecure_hosts = []
+preflight_packages = ["pandas"]
+
+[ports]
+waloader_port = 8501
+child_app_start = 8601
+child_app_end = 8999
+caddy_public_port = 8080
+
+[caddy]
+enabled = false
+public_host = "localhost"
+
+[uploads]
+max_markdown_bundle_mb = 10
+max_dataset_file_mb = 250
+allowed_dataset_extensions = [".csv", ".xlsx", ".xls", ".parquet"]
+default_excel_sheet_name = "Sheet1"
+
+[dependencies_policy]
+allow_app_dependencies = true
+allow_direct_url_dependencies = false
+allow_vcs_dependencies = false
+allow_path_dependencies = false
+require_admin_approval_for_new_dependencies = false
+
+[health]
+interval_seconds = 30.0
+timeout_seconds = 5.0
+failure_threshold = 3
+production_grace_seconds = 120
+
+[retention]
+backup_days = 183
+log_days = 183
+deleted_app_days = 183
+backup_interval_hours = 24
+
+[notifications]
+enabled = false
+sender_email = ""
+cooldown_minutes = 60
+adapter = "null"
+
+[runtime]
+stop_timeout_seconds = 10.0
+command_poll_seconds = 1.0
+controller_lease_seconds = 30
+auto_resume_after_restart = false
+
+[security]
+session_hours = 12
+login_attempts = 5
+login_window_minutes = 15
+
+[debug]
+rich_tracebacks_enabled = true
+rich_tracebacks_show_locals = false

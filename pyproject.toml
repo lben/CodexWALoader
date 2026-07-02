@@ -44,7 +44,7 @@ where = ["src"]
 include = ["waloader*", "waloader_sdk*"]
 
 [tool.setuptools.package-data]
-waloader = ["py.typed"]
+waloader = ["py.typed", "db/migrations/*.sql"]
 waloader_sdk = ["py.typed"]
 
 [tool.pytest.ini_options]

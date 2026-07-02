@@ -33,3 +33,20 @@ def test_missing_explicit_config_is_error(
     output = capsys.readouterr().out  # type: ignore[attr-defined]
     assert "Configuration error:" in output
     assert str(missing) in output
+
+
+def test_database_migrate_and_status(tmp_path: Path, capsys: object) -> None:
+    config = tmp_path / "waloader.toml"
+    data_dir = tmp_path / "data with spaces"
+    config.write_text(
+        f'[paths]\ndata_dir = "{data_dir.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    assert main(["db", "migrate", "--config", str(config)]) == 0
+    migrated = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert migrated["pending"] == []
+    assert migrated["applied"] == ["001_initial.sql"]
+
+    assert main(["db", "status", "--config", str(config)]) == 0
+    status = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert status == migrated

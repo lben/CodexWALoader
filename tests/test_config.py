@@ -11,6 +11,19 @@ def test_defaults() -> None:
     config = load_config(environ={})
     assert config.mode == "development"
     assert config.data_dir == Path("data")
+    assert config.paths.database_path == Path("data/waloader.db")
+    assert config.uv.cache_dir == Path("data/uv-cache")
+    assert config.executables.uv_binary == "uv"
+    assert config.ports.child_app_start == 8601
+    assert config.caddy.enabled is False
+    assert config.uploads.allowed_dataset_extensions == (
+        ".csv",
+        ".xlsx",
+        ".xls",
+        ".parquet",
+    )
+    assert config.dependencies_policy.allow_direct_url_dependencies is False
+    assert config.runtime.auto_resume_after_restart is False
 
 
 def test_toml_and_environment_precedence(tmp_path: Path) -> None:
@@ -40,3 +53,59 @@ def test_invalid_table(tmp_path: Path) -> None:
     path.write_text('app = "development"\n', encoding="utf-8")
     with pytest.raises(ConfigError, match="app must be a TOML table"):
         load_config(path, environ={})
+
+
+def test_unknown_setting_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "waloader.toml"
+    path.write_text("[app]\nmade_up = true\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="unknown configuration setting"):
+        load_config(path, environ={})
+
+
+def test_environment_boolean_and_opaque_private_reference(tmp_path: Path) -> None:
+    protected_reference = tmp_path / "private" / "uv.toml"
+    config = load_config(
+        environ={
+            "WALOADER_UV_CONFIG_FILE": str(protected_reference),
+            "WALOADER_UV_SYSTEM_CERTS": "false",
+            "WALOADER_CADDY_ENABLED": "true",
+        }
+    )
+    assert config.uv.config_file == str(protected_reference)
+    assert config.uv.system_certs is False
+    assert config.caddy.enabled is True
+
+
+def test_dynamic_overrides_are_allowlisted() -> None:
+    config = load_config(
+        environ={},
+        database_overrides={"health.failure_threshold": 7},
+    )
+    assert config.health.failure_threshold == 7
+    with pytest.raises(ConfigError, match="not dynamically mutable"):
+        load_config(
+            environ={},
+            database_overrides={"executables.python_binary": "surprise"},
+        )
+
+
+def test_invalid_port_layout(tmp_path: Path) -> None:
+    path = tmp_path / "waloader.toml"
+    path.write_text(
+        "[ports]\nwaloader_port = 8601\nchild_app_start = 8601\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="outside the child app range"):
+        load_config(path, environ={})
+
+
+def test_safe_dict_has_sections_and_derived_paths() -> None:
+    value = load_config(environ={}).safe_dict()
+    assert value["app"]["mode"] == "development"
+    assert value["paths"]["database_path"] == "data/waloader.db"
+
+
+def test_checked_in_example_matches_defaults() -> None:
+    example = load_config(Path("config/waloader.example.toml"), environ={})
+    defaults = load_config(environ={})
+    assert example == defaults

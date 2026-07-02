@@ -1,5 +1,41 @@
 """Configuration loading and validation."""
 
-from waloader.config.loader import AppConfig, ConfigError, load_config
+from waloader.config.loader import (
+    ALLOWED_DATASET_EXTENSIONS,
+    AppConfig,
+    CaddyConfig,
+    ConfigError,
+    DebugConfig,
+    DependencyPolicyConfig,
+    ExecutablesConfig,
+    HealthConfig,
+    NotificationsConfig,
+    PathsConfig,
+    PortsConfig,
+    RetentionConfig,
+    RuntimeConfig,
+    SecurityConfig,
+    UploadsConfig,
+    UvConfig,
+    load_config,
+)
 
-__all__ = ["AppConfig", "ConfigError", "load_config"]
+__all__ = [
+    "ALLOWED_DATASET_EXTENSIONS",
+    "AppConfig",
+    "CaddyConfig",
+    "ConfigError",
+    "DebugConfig",
+    "DependencyPolicyConfig",
+    "ExecutablesConfig",
+    "HealthConfig",
+    "NotificationsConfig",
+    "PathsConfig",
+    "PortsConfig",
+    "RetentionConfig",
+    "RuntimeConfig",
+    "SecurityConfig",
+    "UploadsConfig",
+    "UvConfig",
+    "load_config",
+]
