@@ -72,6 +72,7 @@ waloader config validate [--config PATH]
 waloader config show [--config PATH]
 waloader db migrate [--config PATH]
 waloader db status [--config PATH]
+waloader admin bootstrap --username NAME --email ADDRESS [--password-stdin]
 ```
 
 Additional operator commands are added in later implementation stages.

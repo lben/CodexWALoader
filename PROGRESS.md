@@ -3,16 +3,16 @@
 ## Current state
 
 - Goal: `G001 — Implement and release WALoader`
-- Current stage: Stage 2 — Identity, authorization, audit, and SDK foundation
+- Current stage: Stage 3 — Bundle, versions, dependencies, and uv
 - Phase: ready to implement
-- Last completed stage: Stage 1 — Configuration, paths, database, models, and
-  adapters
+- Last completed stage: Stage 2 — Identity, authorization, audit, and SDK
+  foundation
 
 ## Stage checklist
 
 - [x] Stage 0 — Repository and executable skeleton
 - [x] Stage 1 — Configuration, paths, database, models, and adapters
-- [ ] Stage 2 — Identity, authorization, audit, and SDK foundation
+- [x] Stage 2 — Identity, authorization, audit, and SDK foundation
 - [ ] Stage 3 — Bundle, versions, dependencies, and uv
 - [ ] Stage 4 — Ports, processes, controller, and Caddy
 - [ ] Stage 5 — Transactional deployment and recovery
@@ -25,33 +25,32 @@
 
 ## Active acceptance criteria
 
-- Implement admin bootstrap, password hashing, sessions, throttling, and
-  service-layer authorization.
-- Complete security audit recording and the versioned child SDK foundation.
-- Define and test the mandatory child authentication gate.
+- Implement deterministic bundle v1 parsing, attachments, manifests, and
+  immutable app versions.
+- Implement slug generation, dependency-policy validation, uv environment
+  construction, redaction, preflight, and candidate virtual environments.
+- Reconstruct, install, and test a sample child app entirely in staging.
 
 ## Last validation
 
-Stage 1 passed on macOS 26.5.1 with Python 3.12.2:
+Stage 2 passed on macOS 26.5.1 with Python 3.12.2:
 
 ```text
 ./.venv/bin/ruff format --check .
 ./.venv/bin/ruff check .
 ./.venv/bin/mypy src
 ./.venv/bin/pytest
-UV_CACHE_DIR=data/uv-cache ./.venv/bin/uv lock --check
-./.venv/bin/waloader config validate \
-    --config config/waloader.example.toml
-WALOADER_DATA_DIR="data/stage1-cli/state with spaces" \
-    ./.venv/bin/waloader db migrate
-WALOADER_DATA_DIR="data/stage1-cli/state with spaces" \
-    ./.venv/bin/waloader db status
+./.venv/bin/pytest
+UV_CACHE_DIR=data/uv-cache ./.venv/bin/uv build --project sdk
+python3 -m venv data/sdk-wheel-venv
+UV_CACHE_DIR=data/uv-cache ./.venv/bin/uv pip install \
+    --python data/sdk-wheel-venv/bin/python --no-deps \
+    sdk/dist/waloader_sdk-0.1.0-py3-none-any.whl
 ```
 
-Result: all commands passed; 48 tests passed; total coverage 88.67%. Native
-macOS process launch/identity/termination, cross-process locking, SQLite
-migration/integrity, path-with-spaces, symlink containment, and socket
-occupation were exercised.
+Result: all commands passed; 61 tests passed; total coverage 86.21%. The SDK
+wheel installed into a fresh environment with `waloader_sdk` present and the
+internal `waloader` package absent.
 
 ## Known blockers
 

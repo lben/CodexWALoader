@@ -17,6 +17,10 @@ from waloader.domain import (
 )
 
 
+class FirstAdminExistsError(RuntimeError):
+    """Raised when the one-time bootstrap has already been consumed."""
+
+
 def _datetime(value: str | None) -> datetime | None:
     if value is None:
         return None
@@ -85,6 +89,37 @@ class UserRepository:
                 VALUES (?, ?, ?, ?)
                 """,
                 (username, email, role.value, password_hash),
+            )
+            Database.touch_state(connection)
+            row = connection.execute(
+                "SELECT * FROM users WHERE id = ?",
+                (cursor.lastrowid,),
+            ).fetchone()
+        assert row is not None
+        return _user(row)
+
+    def create_first_admin(
+        self,
+        *,
+        username: str,
+        email: str,
+        password_hash: str,
+    ) -> UserRecord:
+        """Atomically create an admin only when no administrator exists."""
+        with self.database.transaction(immediate=True) as connection:
+            count = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM users WHERE role = 'admin'"
+                ).fetchone()[0]
+            )
+            if count:
+                raise FirstAdminExistsError("an administrator already exists")
+            cursor = connection.execute(
+                """
+                INSERT INTO users(username, email, role, password_hash)
+                VALUES (?, ?, 'admin', ?)
+                """,
+                (username, email, password_hash),
             )
             Database.touch_state(connection)
             row = connection.execute(

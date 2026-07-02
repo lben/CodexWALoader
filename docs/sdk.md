@@ -1,0 +1,45 @@
+# WALoader SDK
+
+`waloader-sdk` is a separately built wheel installed into each child
+application virtual environment through uv. The shared uv cache avoids repeated
+downloads while each app retains an explicit compatible SDK version.
+
+Child applications may import `waloader_sdk`; they must not import the internal
+`waloader` package. The SDK wheel is tested to contain no platform internals.
+
+## Compatibility
+
+The initial public contract is:
+
+```python
+from waloader_sdk import SDK_VERSION
+
+assert SDK_VERSION == "0.1"
+```
+
+Deployment records the SDK version in the app-version manifest and fails before
+launch when a requested contract is unsupported.
+
+## Runtime context
+
+WALoader writes a mode-`0600` context file where supported and passes only its
+path as `WALOADER_CONTEXT_FILE`. The SDK validates the exact fields, positive
+app/version IDs, and entrypoint containment beneath the source directory.
+
+The context is produced by WALoader. Child code should not edit it or construct
+its own.
+
+## Authentication
+
+WALoader launches `waloader_sdk.auth.run_gated_app` before the uploaded
+entrypoint. `require_login(app_slug=...)` remains available as a compatibility
+and view helper, but it is not the enforcement mechanism.
+
+```python
+from waloader_sdk.auth import require_login
+
+user = require_login()
+```
+
+The child-user CRUD and password-management contract is completed in Stage 7.
+Dataset Concept APIs are completed in Stage 6.

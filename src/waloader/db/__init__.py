@@ -4,6 +4,7 @@ from waloader.db.core import Database, DatabaseError, MigrationStatus
 from waloader.db.repositories import (
     AppRepository,
     AuditRepository,
+    FirstAdminExistsError,
     SettingsRepository,
     UserRepository,
 )
@@ -13,6 +14,7 @@ __all__ = [
     "AuditRepository",
     "Database",
     "DatabaseError",
+    "FirstAdminExistsError",
     "MigrationStatus",
     "SettingsRepository",
     "UserRepository",

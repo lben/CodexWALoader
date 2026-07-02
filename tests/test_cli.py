@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+from io import StringIO
 from pathlib import Path
+
+import pytest
 
 from waloader.cli import main
 
@@ -50,3 +53,62 @@ def test_database_migrate_and_status(tmp_path: Path, capsys: object) -> None:
     assert main(["db", "status", "--config", str(config)]) == 0
     status = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
     assert status == migrated
+
+
+def test_admin_bootstrap_reads_password_from_stdin(
+    tmp_path: Path,
+    capsys: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "waloader.toml"
+    config.write_text(
+        f'[paths]\ndata_dir = "{(tmp_path / "state").as_posix()}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "sys.stdin",
+        StringIO("a safe administrator password\n"),
+    )
+    assert (
+        main(
+            [
+                "admin",
+                "bootstrap",
+                "--username",
+                "admin",
+                "--email",
+                "admin@example.test",
+                "--password-stdin",
+                "--config",
+                str(config),
+            ]
+        )
+        == 0
+    )
+    output = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert output == "Created administrator admin.\n"
+    assert "a safe administrator password" not in output
+
+    monkeypatch.setattr(
+        "sys.stdin",
+        StringIO("another safe administrator password\n"),
+    )
+    assert (
+        main(
+            [
+                "admin",
+                "bootstrap",
+                "--username",
+                "second",
+                "--email",
+                "second@example.test",
+                "--password-stdin",
+                "--config",
+                str(config),
+            ]
+        )
+        == 2
+    )
+    error = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert error == "WALoader error: an administrator already exists\n"
+    assert "another safe administrator password" not in error

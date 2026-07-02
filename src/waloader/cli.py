@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -11,6 +13,11 @@ from waloader import __version__
 from waloader.config import ConfigError, load_config
 from waloader.db import Database, DatabaseError
 from waloader.paths import PathSafetyError, ensure_owned_directories
+from waloader.services import (
+    AuthenticationError,
+    AuthenticationService,
+    PasswordPolicyError,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -43,6 +50,21 @@ def _parser() -> argparse.ArgumentParser:
     ):
         command = database_commands.add_parser(name, help=help_text)
         command.add_argument("--config", type=Path, default=None)
+
+    admin = commands.add_parser("admin", help="Admin bootstrap and recovery tools.")
+    admin_commands = admin.add_subparsers(dest="admin_command", required=True)
+    bootstrap = admin_commands.add_parser(
+        "bootstrap",
+        help="Create the first WALoader administrator.",
+    )
+    bootstrap.add_argument("--username", required=True)
+    bootstrap.add_argument("--email", required=True)
+    bootstrap.add_argument("--config", type=Path, default=None)
+    bootstrap.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="Read one password line from stdin instead of prompting.",
+    )
     return parser
 
 
@@ -74,8 +96,37 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
             return 0
-    except (ConfigError, DatabaseError, PathSafetyError) as exc:
+        if args.command == "admin" and args.admin_command == "bootstrap":
+            ensure_owned_directories(config.paths)
+            database = Database(config.paths.database_path)
+            database.migrate()
+            if args.password_stdin:
+                password = sys.stdin.readline().rstrip("\r\n")
+            else:
+                password = getpass.getpass("New administrator password: ")
+                confirmation = getpass.getpass("Confirm password: ")
+                if password != confirmation:
+                    raise PasswordPolicyError("password confirmation does not match")
+            admin_user = AuthenticationService(
+                database,
+                config.security,
+            ).bootstrap_admin(
+                username=args.username,
+                email=args.email,
+                password=password,
+            )
+            print(f"Created administrator {admin_user.username}.")
+            return 0
+    except ConfigError as exc:
         print(f"Configuration error: {exc}")
+        return 2
+    except (
+        AuthenticationError,
+        DatabaseError,
+        PasswordPolicyError,
+        PathSafetyError,
+    ) as exc:
+        print(f"WALoader error: {exc}")
         return 2
 
     if args.config_command == "validate":

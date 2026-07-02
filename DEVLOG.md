@@ -55,3 +55,34 @@ This file is append-only. New entries are added at the end.
   cannot be executed on this Mac; final platform smoke commands remain required.
 - Next action: implement Stage 2 identity, authorization, audit, sessions,
   throttling, versioned SDK packaging, and mandatory child authentication gate.
+
+## 2026-07-02 — Stage 2: identity, authorization, audit, and SDK
+
+- Summary: Added Argon2 password policy/hashing, transactional one-time admin
+  bootstrap, generic login failures, configurable throttling, hashed expiring
+  sessions, logout/password-change revocation, central authorization checks,
+  and security auditing. Split `waloader-sdk` into its own wheel and created a
+  fixed platform-owned launcher/runtime-context contract that gates a child app
+  before executing its entrypoint.
+- Files changed: authentication/authorization/gate services; user repository;
+  CLI bootstrap; standalone SDK project/context/auth modules; security,
+  SDK, and user-management documentation; README; tests; progress and log.
+- Tests added: password policy/hash behavior, single-use bootstrap/audit,
+  session hash/expiry/revoke, throttling reset, generic missing/inactive
+  failures, password-change revocation, admin/owner authorization, mandatory
+  wrapper command/context, entrypoint containment, SDK context validation,
+  app-scoped child authentication, and password-stdin CLI secrecy.
+- Validation:
+  - `ruff format --check .` passed.
+  - `ruff check .` passed.
+  - `mypy src sdk/src` passed in strict mode.
+  - `pytest` passed with native integration access: 61 tests, 86.21% coverage.
+  - Standalone SDK sdist/wheel build passed.
+  - SDK wheel installed into a fresh environment; `waloader_sdk` imported and
+    internal `waloader` was absent.
+  - `uv lock --check` passed for the platform project.
+- Known issues: child-user throttling/CRUD is intentionally completed in Stage
+  7; rendered gate behavior is covered by Streamlit/browser tests in Stages
+  9–11.
+- Next action: implement Stage 3 bundle v1, attachments, immutable versions,
+  slugs, dependency policy, uv commands/environments, and staged sample app.
