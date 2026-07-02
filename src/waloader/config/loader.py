@@ -34,6 +34,12 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "uploads": frozenset(
         {
             "max_markdown_bundle_mb",
+            "max_bundle_text_files",
+            "max_bundle_text_file_mb",
+            "max_bundle_text_total_mb",
+            "max_bundle_attachments",
+            "max_bundle_attachment_mb",
+            "max_bundle_attachment_total_mb",
             "max_dataset_file_mb",
             "allowed_dataset_extensions",
             "default_excel_sheet_name",
@@ -191,6 +197,12 @@ class CaddyConfig:
 @dataclass(frozen=True, slots=True)
 class UploadsConfig:
     max_markdown_bundle_mb: int
+    max_bundle_text_files: int
+    max_bundle_text_file_mb: int
+    max_bundle_text_total_mb: int
+    max_bundle_attachments: int
+    max_bundle_attachment_mb: int
+    max_bundle_attachment_total_mb: int
     max_dataset_file_mb: int
     allowed_dataset_extensions: tuple[str, ...]
     default_excel_sheet_name: str
@@ -551,6 +563,30 @@ def load_config(
             max_markdown_bundle_mb=_int(
                 uploads.get("max_markdown_bundle_mb", 10),
                 "uploads.max_markdown_bundle_mb",
+            ),
+            max_bundle_text_files=_int(
+                uploads.get("max_bundle_text_files", 500),
+                "uploads.max_bundle_text_files",
+            ),
+            max_bundle_text_file_mb=_int(
+                uploads.get("max_bundle_text_file_mb", 2),
+                "uploads.max_bundle_text_file_mb",
+            ),
+            max_bundle_text_total_mb=_int(
+                uploads.get("max_bundle_text_total_mb", 25),
+                "uploads.max_bundle_text_total_mb",
+            ),
+            max_bundle_attachments=_int(
+                uploads.get("max_bundle_attachments", 50),
+                "uploads.max_bundle_attachments",
+            ),
+            max_bundle_attachment_mb=_int(
+                uploads.get("max_bundle_attachment_mb", 100),
+                "uploads.max_bundle_attachment_mb",
+            ),
+            max_bundle_attachment_total_mb=_int(
+                uploads.get("max_bundle_attachment_total_mb", 500),
+                "uploads.max_bundle_attachment_total_mb",
             ),
             max_dataset_file_mb=_int(
                 uploads.get("max_dataset_file_mb", 250),

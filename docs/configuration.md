@@ -110,6 +110,12 @@ Environment equivalents are `WALOADER_CADDY_ENABLED` and
 | Setting | Default | Allowed / effect | Failure behavior |
 | --- | --- | --- | --- |
 | `uploads.max_markdown_bundle_mb` | `10` | Positive integer MiB limit. | Oversized uploads rejected before parsing. |
+| `uploads.max_bundle_text_files` | `500` | Positive reconstructed text-file count. | Excess files rejected before reconstruction. |
+| `uploads.max_bundle_text_file_mb` | `2` | Positive per-text-file MiB limit. | Oversized file block rejected. |
+| `uploads.max_bundle_text_total_mb` | `25` | Positive aggregate text MiB limit. | Oversized reconstructed project rejected. |
+| `uploads.max_bundle_attachments` | `50` | Positive declared attachment count. | Excess declarations rejected. |
+| `uploads.max_bundle_attachment_mb` | `100` | Positive per-attachment MiB limit. | Oversized asset rejected before storage. |
+| `uploads.max_bundle_attachment_total_mb` | `500` | Positive aggregate attachment MiB limit. | Oversized attachment set rejected. |
 | `uploads.max_dataset_file_mb` | `250` | Positive integer MiB limit. | Oversized datasets rejected before storage. |
 | `uploads.allowed_dataset_extensions` | CSV, XLSX, XLS, Parquet | Subset of `.csv`, `.xlsx`, `.xls`, `.parquet`. | Unknown extensions/settings rejected. |
 | `uploads.default_excel_sheet_name` | `Sheet1` | Nonempty default UI value. | Empty rejected. |

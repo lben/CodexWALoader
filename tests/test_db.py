@@ -27,7 +27,11 @@ def test_migrations_are_repeatable_and_integral(database: Database) -> None:
     first = database.migration_status()
     second = database.migrate()
     assert first == second
-    assert first.applied == ("001_initial.sql",)
+    assert first.applied == (
+        "001_initial.sql",
+        "002_version_environment.sql",
+        "003_dependency_approvals.sql",
+    )
     assert database.integrity_check() == "ok"
     with database.connect() as connection:
         tables = {

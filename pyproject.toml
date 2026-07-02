@@ -57,6 +57,9 @@ addopts = [
 ]
 testpaths = ["tests"]
 pythonpath = ["src", "sdk/src"]
+markers = [
+  "integration: uses real local subprocesses and may resolve package artifacts",
+]
 
 [tool.coverage.run]
 branch = true

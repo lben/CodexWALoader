@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from waloader.cli import main
+from waloader.services.uv import CommandResult
 
 
 def test_version_command(capsys: object) -> None:
@@ -48,7 +49,11 @@ def test_database_migrate_and_status(tmp_path: Path, capsys: object) -> None:
     assert main(["db", "migrate", "--config", str(config)]) == 0
     migrated = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
     assert migrated["pending"] == []
-    assert migrated["applied"] == ["001_initial.sql"]
+    assert migrated["applied"] == [
+        "001_initial.sql",
+        "002_version_environment.sql",
+        "003_dependency_approvals.sql",
+    ]
 
     assert main(["db", "status", "--config", str(config)]) == 0
     status = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
@@ -112,3 +117,15 @@ def test_admin_bootstrap_reads_password_from_stdin(
     error = capsys.readouterr().out  # type: ignore[attr-defined]
     assert error == "WALoader error: an administrator already exists\n"
     assert "another safe administrator password" not in error
+
+
+def test_uv_preflight_command(
+    capsys: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "waloader.cli.UvService.preflight",
+        lambda _self: CommandResult(("uv", "pip"), 0, "preflight ok", ""),
+    )
+    assert main(["uv", "preflight"]) == 0
+    assert capsys.readouterr().out == "preflight ok\n"  # type: ignore[attr-defined]

@@ -196,6 +196,14 @@ class AppRepository:
             row = connection.execute(query, (slug,)).fetchone()
         return _app(row) if row is not None else None
 
+    def get(self, app_id: int, *, include_deleted: bool = False) -> AppRecord | None:
+        query = "SELECT * FROM apps WHERE id = ?"
+        if not include_deleted:
+            query += " AND deleted_at IS NULL"
+        with self.database.connect() as connection:
+            row = connection.execute(query, (app_id,)).fetchone()
+        return _app(row) if row is not None else None
+
     def list_for_owner(self, owner_id: int) -> tuple[AppRecord, ...]:
         with self.database.connect() as connection:
             rows = connection.execute(

@@ -39,6 +39,12 @@ public_host = "localhost"
 
 [uploads]
 max_markdown_bundle_mb = 10
+max_bundle_text_files = 500
+max_bundle_text_file_mb = 2
+max_bundle_text_total_mb = 25
+max_bundle_attachments = 50
+max_bundle_attachment_mb = 100
+max_bundle_attachment_total_mb = 500
 max_dataset_file_mb = 250
 allowed_dataset_extensions = [".csv", ".xlsx", ".xls", ".parquet"]
 default_excel_sheet_name = "Sheet1"

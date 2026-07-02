@@ -86,3 +86,35 @@ This file is append-only. New entries are added at the end.
   9–11.
 - Next action: implement Stage 3 bundle v1, attachments, immutable versions,
   slugs, dependency policy, uv commands/environments, and staged sample app.
+
+## 2026-07-02 — Stage 3: bundles, versions, dependencies, and uv
+
+- Summary: Implemented deterministic Markdown bundle v1 parsing and
+  reconstruction, portable collisions and attachment hashes/limits, immutable
+  native versions/manifests, deterministic slugs and app creation, static PEP
+  508/uv dependency policy, audited admin dependency approvals, redacted uv
+  commands/preflight, per-version runtime build copies and virtual
+  environments, SDK installation, uploaded tests, and preparation status.
+- Files changed: bundle, slug, app, version, dependency, approval, uv, and
+  preparation services; upload configuration; migrations 002–003; uv/preflight
+  CLI; exact bundle/dependency docs and sample; tests; progress and log.
+- Tests added: CRLF/nested fences, malformed/unknown/limit/path/collision
+  rejection, attachment match/hash/reconstruction, checked-in bundle
+  conformance, dependency sources/groups/locks/uv indexes/workspaces/approval,
+  slugs and uniqueness, immutable version numbering/manifests, redaction,
+  command ordering, immutable build copies, preparation success/failure
+  metadata, and a gated real uv candidate integration drill.
+- Validation:
+  - `ruff format --check .`, `ruff check .`, and strict `mypy` passed.
+  - Post-change safe suite passed: 105 tests, 1 integration skip, 1 unchanged
+    native socket test deselected, 85.23% coverage.
+  - Earlier full native suite passed 103 tests including the socket test at
+    85.21% coverage before only CLI/example/integration additions.
+  - Real composite bundle-to-tested-child-venv drill passed separately.
+  - Configured uv preflight passed.
+  - The execution layer denied one final escalated full-suite rerun because of
+    a temporary account usage limit; there was no test failure. Directly
+    affected tests were rerun safely and passed.
+- Known issues: runtime process/port and Caddy behavior begins in Stage 4.
+- Next action: implement Stage 4 ports, verified process management,
+  controller/leases/commands/reconciliation/health, Caddy services, and CLI.

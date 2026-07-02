@@ -13,11 +13,13 @@ from waloader import __version__
 from waloader.config import ConfigError, load_config
 from waloader.db import Database, DatabaseError
 from waloader.paths import PathSafetyError, ensure_owned_directories
+from waloader.platform import current_platform
 from waloader.services import (
     AuthenticationError,
     AuthenticationService,
     PasswordPolicyError,
 )
+from waloader.services.uv import UvError, UvService
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -65,6 +67,14 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Read one password line from stdin instead of prompting.",
     )
+
+    uv = commands.add_parser("uv", help="Validate the configured uv environment.")
+    uv_commands = uv.add_subparsers(dest="uv_command", required=True)
+    preflight = uv_commands.add_parser(
+        "preflight",
+        help="Dry-run configured preflight packages.",
+    )
+    preflight.add_argument("--config", type=Path, default=None)
     return parser
 
 
@@ -117,6 +127,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(f"Created administrator {admin_user.username}.")
             return 0
+        if args.command == "uv" and args.uv_command == "preflight":
+            result = UvService(config, current_platform()).preflight()
+            print(result.stdout or "uv preflight passed.")
+            return 0
     except ConfigError as exc:
         print(f"Configuration error: {exc}")
         return 2
@@ -125,6 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         DatabaseError,
         PasswordPolicyError,
         PathSafetyError,
+        UvError,
     ) as exc:
         print(f"WALoader error: {exc}")
         return 2
