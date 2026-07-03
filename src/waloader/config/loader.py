@@ -80,7 +80,7 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "debug": frozenset({"rich_tracebacks_enabled", "rich_tracebacks_show_locals"}),
 }
 
-_DYNAMIC_OVERRIDES = frozenset(
+DYNAMIC_OVERRIDES = frozenset(
     {
         "caddy.enabled",
         "caddy.public_host",
@@ -435,7 +435,7 @@ def load_config(
     environment = dict(os.environ if environ is None else environ)
     _apply_environment(source, environment)
     for dotted, value in (database_overrides or {}).items():
-        if dotted not in _DYNAMIC_OVERRIDES:
+        if dotted not in DYNAMIC_OVERRIDES:
             raise ConfigError(f"setting is not dynamically mutable: {dotted}")
         _set_override(source, dotted, value)
     _validate_known_keys(source)

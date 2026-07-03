@@ -8,6 +8,7 @@ from typing import NoReturn
 import streamlit as st
 
 from waloader.domain import AppRecord, Role, RuntimeState
+from waloader.services.administration import AdministrationError
 from waloader.services.app_operations import AppOperationError
 from waloader.services.app_users import AppUserError
 from waloader.services.apps import AppServiceError
@@ -24,6 +25,7 @@ from waloader.services.ports import PortAllocationError
 from waloader.services.processes import ProcessManagerError
 from waloader.services.uv import UvError, redact_text
 from waloader.services.versions import VersionError
+from waloader.ui.admin import render_admin
 from waloader.ui.runtime import UIRuntime, build_runtime
 
 _TOKEN = "_waloader_platform_token"
@@ -32,6 +34,7 @@ _APP = "_waloader_selected_app"
 _FLASH = "_waloader_flash"
 _USER_ERRORS = (
     AppServiceError,
+    AdministrationError,
     AppOperationError,
     AppUserError,
     AuthenticationError,
@@ -77,6 +80,8 @@ def main() -> None:
         _app_configuration(runtime, principal)
     elif view == "Account":
         _account(runtime, principal)
+    elif view == "Administration":
+        render_admin(runtime, principal, _error)
     else:
         _dashboard(runtime, principal)
 
@@ -131,6 +136,8 @@ def _sidebar(runtime: UIRuntime, principal: Principal) -> None:
     choices = ["Dashboard", "Account"]
     if principal.role in {Role.ADMIN, Role.APP_OWNER}:
         choices[1:1] = ["Create app", "App configuration"]
+    if principal.role is Role.ADMIN:
+        choices.insert(-1, "Administration")
     if st.session_state.get(_VIEW) not in choices:
         st.session_state[_VIEW] = "Dashboard"
     st.sidebar.radio(

@@ -39,6 +39,45 @@ uv run waloader db status --config config/waloader.toml
 `config show` displays effective values and derived paths. It never reads
 protected referenced files.
 
+## Database-managed overrides
+
+Administrators can change only the following allowlisted settings from the
+Administration page or local CLI:
+
+```text
+caddy.enabled
+caddy.public_host
+health.interval_seconds
+health.timeout_seconds
+health.failure_threshold
+notifications.enabled
+notifications.cooldown_minutes
+retention.backup_days
+retention.log_days
+retention.deleted_app_days
+```
+
+The database layer has the highest precedence and every write is validated
+through the complete configuration loader before it is committed. Use:
+
+```powershell
+uv run waloader settings list --as-admin admin --config config/waloader.toml
+uv run waloader settings set retention.log_days 90 --as-admin admin `
+  --config config/waloader.toml
+uv run waloader settings clear retention.log_days --confirm --as-admin admin `
+  --config config/waloader.toml
+```
+
+Linux/bash and macOS use the same commands without PowerShell line
+continuations. `settings set` accepts a JSON value. Local management commands
+rely on the host account and data-directory permissions, require an active
+administrator username for authorization/audit attribution, and never accept
+or print password hashes.
+
+Changing `caddy.enabled` or `caddy.public_host` requires restarting
+`waloader serve`, because listener addresses and Streamlit base paths are
+process-start settings. The UI marks these overrides as restart-required.
+
 ## Application and paths
 
 | Setting | Default | Allowed / effect | Missing or wrong | Restart |

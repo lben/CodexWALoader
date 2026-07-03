@@ -296,3 +296,43 @@ This file is append-only. New entries are added at the end.
   Windows/Red Hat release checks remain pending for available infrastructure.
 - Next action: implement Stage 10 administration panels, complete CLI parity,
   and generate portable user-level startup definitions.
+
+## 2026-07-03 — Stage 10: admin UI and operator experience
+
+- Summary: Added centrally authorized platform-user administration and
+  last-admin/self-lockout protections; validated allowlisted database
+  configuration overrides with restart-required marking; controller lease,
+  queued reconciliation, global app/health, Caddy, backup/restore-plan,
+  retention, diagnostics, and redacted audit operations; and the complete
+  Streamlit administration workspace with explicit destructive confirmations.
+  Replaced the bare UI launch with a foreground supervisor that owns the
+  controller lease, reconciliation/command loop, crash notifications,
+  maintenance, Streamlit child, and optionally managed Caddy lifecycle.
+- Files changed: configuration override export/repository deletion;
+  administration, startup-definition, and supervisor services; UI runtime and
+  admin panels; CLI user/settings/startup/supervised-serve parity; README and
+  configuration/process/admin runbooks; administration, AppTest, CLI, startup,
+  and supervisor tests; progress and log.
+- Tests added: admin-only service authorization, platform-user CRUD/status/
+  password and last-admin rules, override validation/clearing/restart flags,
+  controller status and reconciliation queue, global app/health/Caddy views,
+  verified backup/restore planning/maintenance/diagnostics/audit, admin
+  Streamlit user/config/app/Caddy/backup/confirmation flows, local management
+  CLI, all three startup-definition formats with paths containing spaces, and
+  supervisor command processing plus Ctrl+C cleanup.
+- Validation:
+  - `ruff format --check .` and `ruff check .` passed.
+  - `mypy src sdk/src` passed in strict mode.
+  - Safe suite passed: 178 tests, 1 integration skip, 1 previously green socket
+    test deselected, 85.57% coverage.
+  - All 34 focused administration/UI/CLI/startup/supervisor/controller tests
+    passed as part of the full gate.
+  - `uv lock --check` passed with a repository-external temporary cache.
+- Known issues: no Stage 10 severity-1/2 defect is known. Generated host startup
+  files are deliberately not installed; permissions and reboot behavior remain
+  controlled by Windows/Red Hat/macOS host administration. The previously
+  recorded standalone SDK artifact rebuild and native Windows/Red Hat release
+  checks remain pending for available infrastructure.
+- Next action: complete Stage 11 documentation/sample artifacts, packaging and
+  recovery/rollback release drills, rendered browser/responsive/accessibility
+  verification, and final requirement/security/portability audit.

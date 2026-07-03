@@ -5,23 +5,32 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
-import os
-import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from waloader import __version__
 from waloader.config import ConfigError, load_config
-from waloader.db import Database, DatabaseError
+from waloader.db import Database, DatabaseError, SettingsRepository
+from waloader.domain import Role, UserRecord
 from waloader.paths import PathSafetyError, ensure_owned_directories
 from waloader.platform import current_platform
-from waloader.runtime import Controller, ControllerAlreadyRunning
+from waloader.runtime import (
+    Controller,
+    ControllerAlreadyRunning,
+    WALoaderSupervisor,
+)
 from waloader.services import (
     AuthenticationError,
     AuthenticationService,
     PasswordPolicyError,
 )
+from waloader.services.administration import (
+    AdministrationError,
+    ConfigurationAdminService,
+    PlatformUserAdminService,
+)
+from waloader.services.authorization import AuthorizationError, Principal
 from waloader.services.backups import (
     BackupError,
     BackupInfo,
@@ -36,6 +45,10 @@ from waloader.services.maintenance import (
 )
 from waloader.services.ports import PortAllocator
 from waloader.services.processes import ProcessManager, ProcessManagerError
+from waloader.services.startup import (
+    StartupDefinitionError,
+    StartupDefinitionService,
+)
 from waloader.services.uv import UvError, UvService
 
 
@@ -86,6 +99,59 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Read one password line from stdin instead of prompting.",
     )
+    user = admin_commands.add_parser("user", help="Manage platform users.")
+    user_commands = user.add_subparsers(dest="user_command", required=True)
+    user_list = user_commands.add_parser("list")
+    _operator_arguments(user_list)
+    user_create = user_commands.add_parser("create")
+    _operator_arguments(user_create)
+    user_create.add_argument("--username", required=True)
+    user_create.add_argument("--email", required=True)
+    user_create.add_argument(
+        "--role",
+        required=True,
+        choices=tuple(role.value for role in Role),
+    )
+    user_create.add_argument("--password-stdin", action="store_true")
+    user_update = user_commands.add_parser("update")
+    _operator_arguments(user_update)
+    user_update.add_argument("user_id", type=int)
+    user_update.add_argument("--username", required=True)
+    user_update.add_argument("--email", required=True)
+    user_update.add_argument(
+        "--role",
+        required=True,
+        choices=tuple(role.value for role in Role),
+    )
+    for name in ("activate", "deactivate", "reset-password"):
+        command = user_commands.add_parser(name)
+        _operator_arguments(command)
+        command.add_argument("user_id", type=int)
+        command.add_argument("--confirm", action="store_true")
+        if name == "reset-password":
+            command.add_argument("--password-stdin", action="store_true")
+
+    settings = commands.add_parser(
+        "settings",
+        help="Manage allowlisted database configuration overrides.",
+    )
+    settings_commands = settings.add_subparsers(
+        dest="settings_command",
+        required=True,
+    )
+    settings_list = settings_commands.add_parser("list")
+    _operator_arguments(settings_list)
+    settings_set = settings_commands.add_parser("set")
+    _operator_arguments(settings_set)
+    settings_set.add_argument("key")
+    settings_set.add_argument(
+        "value_json",
+        help="JSON value, for example 30, true, or '\"localhost\"'.",
+    )
+    settings_clear = settings_commands.add_parser("clear")
+    _operator_arguments(settings_clear)
+    settings_clear.add_argument("key")
+    settings_clear.add_argument("--confirm", action="store_true")
 
     uv = commands.add_parser("uv", help="Validate the configured uv environment.")
     uv_commands = uv.add_subparsers(dest="uv_command", required=True)
@@ -146,6 +212,22 @@ def _parser() -> argparse.ArgumentParser:
     cleanup_commands = cleanup.add_subparsers(dest="cleanup_command", required=True)
     cleanup_run = cleanup_commands.add_parser("run")
     cleanup_run.add_argument("--config", type=Path, default=None)
+
+    startup = commands.add_parser(
+        "startup",
+        help="Generate optional user-level host startup definitions.",
+    )
+    startup_commands = startup.add_subparsers(
+        dest="startup_command",
+        required=True,
+    )
+    startup_generate = startup_commands.add_parser("generate")
+    startup_generate.add_argument(
+        "--target",
+        choices=("current", "all", "systemd", "windows", "launchd"),
+        default="current",
+    )
+    startup_generate.add_argument("--config", type=Path, default=None)
     return parser
 
 
@@ -158,6 +240,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         config = load_config(args.config)
+        if (
+            args.command == "config"
+            and config.paths.database_path.is_file()
+            and args.config_command == "show"
+        ):
+            database = Database(config.paths.database_path)
+            config = load_config(
+                args.config,
+                database_overrides=SettingsRepository(database).all(),
+            )
         if args.command == "db":
             ensure_owned_directories(config.paths)
             database = Database(config.paths.database_path)
@@ -198,35 +290,134 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(f"Created administrator {admin_user.username}.")
             return 0
+        if args.command == "admin" and args.admin_command == "user":
+            ensure_owned_directories(config.paths)
+            database = Database(config.paths.database_path)
+            database.migrate()
+            config = load_config(
+                args.config,
+                database_overrides=SettingsRepository(database).all(),
+            )
+            principal = _local_admin(database, args.as_admin)
+            users = PlatformUserAdminService(database)
+            if args.user_command == "list":
+                print(
+                    json.dumps(
+                        [_user_json(item) for item in users.list(principal)],
+                        indent=2,
+                        sort_keys=True,
+                    )
+                )
+                return 0
+            if args.user_command == "create":
+                created = users.create(
+                    principal=principal,
+                    username=args.username,
+                    email=args.email,
+                    role=Role(args.role),
+                    password=_new_password(args.password_stdin),
+                )
+                print(json.dumps(_user_json(created), indent=2, sort_keys=True))
+                return 0
+            if args.user_command == "update":
+                updated = users.update(
+                    principal=principal,
+                    user_id=args.user_id,
+                    username=args.username,
+                    email=args.email,
+                    role=Role(args.role),
+                )
+                print(json.dumps(_user_json(updated), indent=2, sort_keys=True))
+                return 0
+            if not args.confirm:
+                raise AdministrationError(f"{args.user_command} requires --confirm")
+            if args.user_command == "reset-password":
+                users.reset_password(
+                    principal=principal,
+                    user_id=args.user_id,
+                    new_password=_new_password(args.password_stdin),
+                )
+                print(f"Reset platform user {args.user_id} password.")
+                return 0
+            changed = users.set_active(
+                principal=principal,
+                user_id=args.user_id,
+                active=args.user_command == "activate",
+            )
+            print(json.dumps(_user_json(changed), indent=2, sort_keys=True))
+            return 0
+        if args.command == "settings":
+            ensure_owned_directories(config.paths)
+            database = Database(config.paths.database_path)
+            database.migrate()
+            config = load_config(
+                args.config,
+                database_overrides=SettingsRepository(database).all(),
+            )
+            principal = _local_admin(database, args.as_admin)
+            settings = ConfigurationAdminService(database, args.config)
+            if args.settings_command == "list":
+                print(
+                    json.dumps(
+                        [
+                            {
+                                "key": item.key,
+                                "value": item.value,
+                                "overridden": item.overridden,
+                                "restart_required": item.restart_required,
+                            }
+                            for item in settings.list(principal, config)
+                        ],
+                        indent=2,
+                        sort_keys=True,
+                    )
+                )
+                return 0
+            if args.settings_command == "clear":
+                if not args.confirm:
+                    raise AdministrationError("settings clear requires --confirm")
+                override_removed = settings.clear(principal, args.key)
+                print(
+                    "Override removed." if override_removed else "Override was not set."
+                )
+                return 0
+            try:
+                value = json.loads(args.value_json)
+            except json.JSONDecodeError as exc:
+                raise AdministrationError(
+                    f"setting value is invalid JSON: {exc}"
+                ) from exc
+            effective = settings.set(principal, args.key, value)
+            print(
+                json.dumps(
+                    {
+                        "key": args.key,
+                        "value": value,
+                        "effective": effective.safe_dict(),
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0
         if args.command == "uv" and args.uv_command == "preflight":
             uv_result = UvService(config, current_platform()).preflight()
             print(uv_result.stdout or "uv preflight passed.")
             return 0
         if args.command == "serve":
-            environment = dict(os.environ)
-            if args.config is not None:
-                environment["WALOADER_CONFIG_FILE"] = str(args.config)
-            command = [
-                sys.executable,
-                "-m",
-                "streamlit",
-                "run",
-                str(Path(__file__).parent / "ui" / "app.py"),
-                "--server.address",
-                "127.0.0.1" if config.caddy.enabled else config.caddy.public_host,
-                "--server.port",
-                str(config.ports.waloader_port),
-                "--server.headless",
-                "true",
-            ]
-            if config.caddy.enabled:
-                command.extend(["--server.baseUrlPath", "waloader"])
-            return subprocess.run(
-                command,
-                env=environment,
-                check=False,
-                shell=False,
-            ).returncode
+            ensure_owned_directories(config.paths)
+            database = Database(config.paths.database_path)
+            database.migrate()
+            config = load_config(
+                args.config,
+                database_overrides=SettingsRepository(database).all(),
+            )
+            return WALoaderSupervisor(
+                database,
+                config,
+                current_platform(),
+                config_path=args.config,
+            ).run()
         if args.command in {
             "app",
             "backup",
@@ -234,12 +425,33 @@ def main(argv: Sequence[str] | None = None) -> int:
             "cleanup",
             "controller",
             "restore",
+            "startup",
         }:
             ensure_owned_directories(config.paths)
             database = Database(config.paths.database_path)
             database.migrate()
+            config = load_config(
+                args.config,
+                database_overrides=SettingsRepository(database).all(),
+            )
             platform = current_platform()
             processes = ProcessManager(database, platform)
+            if args.command == "startup":
+                definitions = StartupDefinitionService(
+                    config,
+                    config_path=args.config,
+                ).generate(args.target)
+                print(
+                    json.dumps(
+                        [
+                            {"target": item.target, "path": str(item.path)}
+                            for item in definitions
+                        ],
+                        indent=2,
+                        sort_keys=True,
+                    )
+                )
+                return 0
             if args.command in {"backup", "restore", "cleanup"}:
                 backups = BackupService(database, config)
                 if args.command == "backup":
@@ -444,6 +656,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     except (
         AuthenticationError,
+        AdministrationError,
+        AuthorizationError,
         BackupError,
         CaddyError,
         ControllerAlreadyRunning,
@@ -452,6 +666,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         PathSafetyError,
         MaintenanceError,
         ProcessManagerError,
+        StartupDefinitionError,
         UvError,
     ) as exc:
         print(f"WALoader error: {exc}")
@@ -473,4 +688,50 @@ def _backup_json(info: BackupInfo) -> dict[str, object]:
         "size_bytes": info.size_bytes,
         "valid": info.valid,
         "error": info.error,
+    }
+
+
+def _operator_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--as-admin",
+        required=True,
+        help=(
+            "Active administrator username for local OS-authorized operation "
+            "and audit attribution."
+        ),
+    )
+    parser.add_argument("--config", type=Path, default=None)
+
+
+def _local_admin(database: Database, username: str) -> Principal:
+    with database.connect() as connection:
+        row = connection.execute(
+            """
+            SELECT id FROM users
+            WHERE username = ? COLLATE NOCASE AND role = 'admin' AND active = 1
+            """,
+            (username,),
+        ).fetchone()
+    if row is None:
+        raise AuthorizationError("active administrator account is required")
+    return Principal(int(row["id"]), Role.ADMIN)
+
+
+def _new_password(password_stdin: bool) -> str:
+    if password_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    password = getpass.getpass("New password: ")
+    confirmation = getpass.getpass("Confirm password: ")
+    if password != confirmation:
+        raise PasswordPolicyError("password confirmation does not match")
+    return password
+
+
+def _user_json(user: UserRecord) -> dict[str, object]:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "role": user.role.value,
+        "active": user.active,
     }

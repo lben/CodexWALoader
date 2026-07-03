@@ -2,6 +2,7 @@
 
 from waloader.config.loader import (
     ALLOWED_DATASET_EXTENSIONS,
+    DYNAMIC_OVERRIDES,
     AppConfig,
     CaddyConfig,
     ConfigError,
@@ -22,6 +23,7 @@ from waloader.config.loader import (
 
 __all__ = [
     "ALLOWED_DATASET_EXTENSIONS",
+    "DYNAMIC_OVERRIDES",
     "AppConfig",
     "CaddyConfig",
     "ConfigError",

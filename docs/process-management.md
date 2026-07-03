@@ -1,14 +1,22 @@
 # Process management and controller
 
-`waloader serve` will be the production entry point after deployment
-orchestration is connected. The runtime design already separates Streamlit UI
-reruns from one controller:
+`waloader serve` is the foreground production entry point. It acquires the
+single-controller lock and database lease, starts the controller, launches and
+monitors the WALoader Streamlit process, and starts Caddy when configured and
+not already running. On normal exit or Ctrl+C it closes the controller lease
+and stops only the Caddy process it started.
+
+The runtime separates Streamlit UI reruns from one controller:
 
 - a cross-platform file lock prevents two local controllers;
 - a renewable SQLite lease detects stale ownership;
 - UI/CLI enqueue idempotent commands;
 - only the controller claims commands and writes observed runtime state;
 - desired state remains separate from observed process state.
+
+The controller performs startup reconciliation, command processing, crash
+classification/notification, heartbeat renewal, and scheduled maintenance.
+Streamlit reruns never create background scheduling threads.
 
 ## Process identity
 
@@ -32,6 +40,7 @@ uv run waloader app stop APP_SLUG
 uv run waloader app reconcile
 uv run waloader controller status
 uv run waloader controller run-once
+uv run waloader startup generate --target current
 ```
 
 ### Linux/bash and macOS
@@ -44,10 +53,44 @@ Foreground operation is always supported and requires no elevated privileges.
 An application cannot guarantee its own reboot startup; production continuity
 requires cooperation from the host:
 
-- Linux: user-level systemd when allowed;
-- Windows: Task Scheduler or user startup;
-- macOS development: launchd.
+- Linux/Red Hat: a user-level systemd service when the host permits it;
+- Windows 11: a least-privilege Task Scheduler logon task;
+- macOS development/testing: a per-user launchd agent.
 
-WALoader generates optional definitions in Stage 10. Without one, restart
-WALoader manually after reboot. Startup reconciliation validates all stored
-identities and never trusts backed-up or stale PIDs.
+Generate definitions without installing them:
+
+```powershell
+uv run waloader startup generate --target windows --config config/waloader.toml
+schtasks.exe /Create /TN WALoader /XML "data\startup\waloader-task.xml" /F
+schtasks.exe /Run /TN WALoader
+```
+
+```bash
+# Red Hat/Linux
+uv run waloader startup generate --target systemd --config config/waloader.toml
+mkdir -p ~/.config/systemd/user
+cp data/startup/waloader.service ~/.config/systemd/user/waloader.service
+systemctl --user daemon-reload
+systemctl --user enable --now waloader.service
+
+# macOS development/testing
+uv run waloader startup generate --target launchd --config config/waloader.toml
+mkdir -p ~/Library/LaunchAgents
+cp data/startup/com.waloader.plist ~/Library/LaunchAgents/com.waloader.plist
+launchctl bootstrap "gui/$(id -u)" \
+  ~/Library/LaunchAgents/com.waloader.plist
+```
+
+The generator records the current Python executable, working directory, and
+absolute config path. Inspect the generated file before installation and
+regenerate it after moving the checkout or virtual environment. It never
+installs, enables, or elevates anything.
+
+A user-level systemd service may stop at logout unless the corporate host
+permits user lingering; enabling lingering is an administrator-controlled host
+policy, not something WALoader attempts. Task Scheduler uses the current
+interactive user at logon. Without a permitted startup mechanism, restart
+WALoader manually after reboot.
+
+Startup reconciliation validates all stored identities and never trusts
+backed-up or stale PIDs.

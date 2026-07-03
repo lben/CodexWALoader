@@ -18,6 +18,7 @@ def setup_user(
     *,
     username: str = "owner",
     password: str = "owner password",
+    role: Role = Role.APP_OWNER,
 ) -> tuple[Database, int]:
     data = tmp_path / "state"
     monkeypatch.setenv("WALOADER_DATA_DIR", str(data))
@@ -30,7 +31,7 @@ def setup_user(
     user = UserRepository(database).create(
         username=username,
         email=f"{username}@example.test",
-        role=Role.APP_OWNER,
+        role=role,
         password_hash=passwords.hash(password),
     )
     return database, user.id
@@ -421,3 +422,173 @@ def test_account_password_change_requires_relogin(
     at = new_app_test()
     at = login(at, "owner", "replacement password")
     assert at.title[0].value == "Applications"
+
+
+def test_admin_users_configuration_reconciliation_backup_and_confirmations(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    database, admin_id = setup_user(
+        tmp_path,
+        monkeypatch,
+        username="admin",
+        password="administrator password",
+        role=Role.ADMIN,
+    )
+    AppRepository(database).create(
+        owner_id=admin_id,
+        name="Admin sample",
+        slug="admin-sample",
+    )
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    assert at.title[0].value == "Administration"
+    assert any("controller is not running" in item.value.lower() for item in at.error)
+
+    element(at.text_input, "Platform username").input("new-owner")
+    element(at.text_input, "Platform email").input("new-owner@example.test")
+    element(at.selectbox, "Platform role").set_value(Role.APP_OWNER)
+    element(at.text_input, "Initial platform password").input(
+        "new owner password",
+    )
+    at = element(at.button, "Create platform user").click().run()
+    assert any("Platform user created" in item.value for item in at.success), [
+        item.value for item in at.error
+    ]
+    with database.connect() as connection:
+        created_user = connection.execute(
+            "SELECT id, role FROM users WHERE username = 'new-owner'"
+        ).fetchone()
+    new_owner_id = int(created_user["id"])
+    role = created_user["role"]
+    assert role == "app_owner"
+
+    # Re-enter to avoid AppTest serializing selectbox options removed by rerun.
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(at.selectbox, "Manage platform user").set_value(new_owner_id)
+    at = at.run()
+    element(at.text_input, "Managed platform username").input("renamed-owner")
+    element(at.text_input, "Managed platform email").input("renamed-owner@example.test")
+    at = element(at.button, "Save platform user").click().run()
+    assert any("Platform user saved" in item.value for item in at.success)
+
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(at.selectbox, "Manage platform user").set_value(new_owner_id)
+    at = at.run()
+    element(at.checkbox, "Confirm deactivation of renamed-owner").check()
+    at = element(at.button, "Deactivate platform user").click().run()
+    assert any("status changed" in item.value for item in at.success)
+
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(at.selectbox, "Manage platform user").set_value(new_owner_id)
+    at = at.run()
+    element(at.text_input, "Reset platform password").input("reset platform password")
+    element(at.checkbox, "Confirm password reset and session revocation").check()
+    at = element(at.button, "Reset platform password").click().run()
+    assert any("active sessions were revoked" in item.value for item in at.success)
+
+    element(at.selectbox, "Configuration setting").set_value("retention.log_days")
+    at = at.run()
+    element(at.number_input, "Override value").set_value(45)
+    at = element(at.button, "Save configuration override").click().run()
+    assert any("override validated and saved" in item.value for item in at.success)
+    with database.connect() as connection:
+        value = connection.execute(
+            "SELECT value_json FROM settings WHERE key = 'retention.log_days'"
+        ).fetchone()[0]
+    assert value == "45"
+
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(at.selectbox, "Configuration setting").set_value("retention.log_days")
+    at = at.run()
+    element(
+        at.checkbox,
+        "Confirm removal of the selected database override",
+    ).check()
+    at = element(at.button, "Clear configuration override").click().run()
+    assert any("Database override removed" in item.value for item in at.success)
+
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    at = element(at.button, "Request reconciliation").click().run()
+    assert any("Reconciliation command" in item.value for item in at.success)
+    at = element(at.button, "Run application health check").click().run()
+    assert any("Health check failed" in item.value for item in at.error)
+    at = element(at.button, "Run maintenance now").click().run()
+    assert any("explicit confirmation" in item.value for item in at.error)
+
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    at = element(at.button, "Create verified backup").click().run()
+    assert any("Verified backup created" in item.value for item in at.success)
+    assert element(at.selectbox, "Backup").value
+    at = element(at.button, "Verify selected backup").click().run()
+    assert any("database are valid" in item.value for item in at.success)
+    at = element(at.button, "Plan restore").click().run()
+    assert any("offline-only" in item.value for item in at.warning)
+
+
+def test_admin_caddy_controls_use_authorized_operator_service(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    setup_user(
+        tmp_path,
+        monkeypatch,
+        username="admin",
+        password="administrator password",
+        role=Role.ADMIN,
+    )
+
+    class FakeCaddy:
+        running: ClassVar[bool] = False
+
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        @classmethod
+        def status(cls) -> object | None:
+            return SimpleNamespace(pid=4321) if cls.running else None
+
+        @staticmethod
+        def render() -> str:
+            return "http://localhost:8080 {\n    handle /waloader* {}\n}\n"
+
+        @staticmethod
+        def validate() -> None:
+            return None
+
+        @staticmethod
+        def reload() -> None:
+            return None
+
+        @classmethod
+        def start(cls) -> object:
+            cls.running = True
+            return SimpleNamespace(pid=4321)
+
+        @classmethod
+        def stop(cls, *, timeout: float) -> None:
+            del timeout
+            cls.running = False
+
+    monkeypatch.setattr("waloader.ui.runtime.CaddyService", FakeCaddy)
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    at = element(at.button, "Validate Caddy configuration").click().run()
+    assert any("configuration is valid" in item.value for item in at.success)
+    at = element(at.button, "Start Caddy").click().run()
+    assert any("PID 4321" in item.value for item in at.success)
+
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    at = element(at.button, "Reload Caddy").click().run()
+    assert any("reloaded" in item.value for item in at.success)
+    element(at.checkbox, "Confirm stopping the managed Caddy process").check()
+    at = element(at.button, "Stop Caddy").click().run()
+    assert any("process stopped" in item.value for item in at.success)
+    assert FakeCaddy.running is False

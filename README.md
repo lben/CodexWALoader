@@ -76,6 +76,8 @@ waloader config show [--config PATH]
 waloader db migrate [--config PATH]
 waloader db status [--config PATH]
 waloader admin bootstrap --username NAME --email ADDRESS [--password-stdin]
+waloader admin user list|create|update|activate|deactivate|reset-password
+waloader settings list|set|clear
 waloader uv preflight [--config PATH]
 waloader app list
 waloader app status APP_SLUG
@@ -87,11 +89,15 @@ waloader caddy generate|validate|start|status|reload|stop
 waloader backup create|list|verify
 waloader restore plan|verify|apply
 waloader cleanup run
+waloader startup generate [--target current|all|systemd|windows|launchd]
 ```
 
 The first account is created with `waloader admin bootstrap`. See
 [`docs/user-owner-ui.md`](docs/user-owner-ui.md) for login, deployment,
 Dataset Concept, app-user, and lifecycle workflows.
+Administrators should also read
+[`docs/admin-operations.md`](docs/admin-operations.md) and
+[`docs/process-management.md`](docs/process-management.md).
 
 ## Trust, HTTP, and production
 

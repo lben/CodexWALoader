@@ -6,10 +6,12 @@ from waloader.runtime.controller import (
     RuntimeCommand,
     RuntimeCommandService,
 )
+from waloader.runtime.supervisor import WALoaderSupervisor
 
 __all__ = [
     "Controller",
     "ControllerAlreadyRunning",
     "RuntimeCommand",
     "RuntimeCommandService",
+    "WALoaderSupervisor",
 ]

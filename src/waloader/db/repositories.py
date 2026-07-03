@@ -242,6 +242,13 @@ class SettingsRepository:
             rows = connection.execute("SELECT key, value_json FROM settings").fetchall()
         return {str(row["key"]): json.loads(row["value_json"]) for row in rows}
 
+    def delete(self, key: str) -> bool:
+        with self.database.transaction(immediate=True) as connection:
+            cursor = connection.execute("DELETE FROM settings WHERE key = ?", (key,))
+            if cursor.rowcount:
+                Database.touch_state(connection)
+        return bool(cursor.rowcount)
+
 
 class AuditRepository:
     def __init__(self, database: Database) -> None:

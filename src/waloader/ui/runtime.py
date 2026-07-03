@@ -7,9 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from waloader.config import AppConfig, load_config
-from waloader.db import Database
+from waloader.db import Database, SettingsRepository
 from waloader.paths import ensure_owned_directories
 from waloader.platform import current_platform
+from waloader.services.administration import (
+    AdminOperationsService,
+    ConfigurationAdminService,
+    PlatformUserAdminService,
+)
 from waloader.services.app_operations import AppOperationService
 from waloader.services.app_users import AppUserService
 from waloader.services.apps import AppService
@@ -40,6 +45,9 @@ class UIRuntime:
     restores: RestoreService
     maintenance: MaintenanceService
     caddy: CaddyService
+    platform_users: PlatformUserAdminService
+    configuration: ConfigurationAdminService
+    administration: AdminOperationsService
     sdk_project_dir: Path
 
 
@@ -47,10 +55,14 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
     configured = os.environ.get("WALOADER_CONFIG_FILE")
     if config_path is None and configured:
         config_path = Path(configured)
-    config = load_config(config_path)
-    ensure_owned_directories(config.paths)
-    database = Database(config.paths.database_path)
+    base_config = load_config(config_path)
+    ensure_owned_directories(base_config.paths)
+    database = Database(base_config.paths.database_path)
     database.migrate()
+    config = load_config(
+        config_path,
+        database_overrides=SettingsRepository(database).all(),
+    )
     platform = current_platform()
     processes = ProcessManager(database, platform)
     ports = PortAllocator(database, config.ports, platform)
@@ -97,5 +109,18 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
         restores=RestoreService(database, config),
         maintenance=MaintenanceService(database, config, backups, lifecycle),
         caddy=caddy,
+        platform_users=PlatformUserAdminService(database),
+        configuration=ConfigurationAdminService(database, config_path),
+        administration=AdminOperationsService(
+            database,
+            config,
+            platform,
+            processes=processes,
+            health=health,
+            caddy=caddy,
+            backups=backups,
+            restores=RestoreService(database, config),
+            maintenance=MaintenanceService(database, config, backups, lifecycle),
+        ),
         sdk_project_dir=repository_root / "sdk",
     )

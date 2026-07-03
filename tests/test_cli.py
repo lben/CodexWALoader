@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from io import StringIO
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -147,19 +147,20 @@ def test_serve_uses_streamlit_and_passes_config(
     )
     seen: dict[str, object] = {}
 
-    def run(command: list[str], **kwargs: object) -> object:
-        seen.update(command=command, **kwargs)
-        return SimpleNamespace(returncode=0)
+    def run(supervisor: Any) -> int:
+        seen["command"] = supervisor._ui_command()
+        seen["environment"] = supervisor._environment()
+        return 0
 
-    monkeypatch.setattr("waloader.cli.subprocess.run", run)
+    monkeypatch.setattr("waloader.cli.WALoaderSupervisor.run", run)
     assert main(["serve", "--config", str(config)]) == 0
     command = seen["command"]
     assert isinstance(command, list)
     assert command[1:4] == ["-m", "streamlit", "run"]
-    environment = seen["env"]
+    environment = seen["environment"]
     assert isinstance(environment, dict)
-    assert environment["WALOADER_CONFIG_FILE"] == str(config)
-    assert seen["shell"] is False
+    assert environment["WALOADER_CONFIG_FILE"] == str(config.resolve())
+    assert (tmp_path / "state/waloader.db").is_file()
 
 
 def test_runtime_and_caddy_inspection_commands(
@@ -227,3 +228,163 @@ def test_backup_restore_and_cleanup_commands(tmp_path: Path, capsys: object) -> 
     assert "explicit confirmation" in capsys.readouterr().out  # type: ignore[attr-defined]
     assert main(["cleanup", "run", *config_args]) == 0
     assert "logs_deleted" in json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+
+
+def test_startup_generation_command(tmp_path: Path, capsys: object) -> None:
+    data = tmp_path / "state"
+    config = tmp_path / "waloader.toml"
+    config.write_text(
+        f'[paths]\ndata_dir = "{data.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    assert (
+        main(
+            [
+                "startup",
+                "generate",
+                "--target",
+                "all",
+                "--config",
+                str(config),
+            ]
+        )
+        == 0
+    )
+    generated = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert {item["target"] for item in generated} == {
+        "systemd",
+        "windows",
+        "launchd",
+    }
+    assert all(Path(item["path"]).is_file() for item in generated)
+
+
+def test_platform_user_and_settings_admin_cli(
+    tmp_path: Path,
+    capsys: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = tmp_path / "state"
+    config = tmp_path / "waloader.toml"
+    config.write_text(
+        f'[paths]\ndata_dir = "{data.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    database = Database(data / "waloader.db")
+    database.migrate()
+    UserRepository(database).create(
+        username="admin",
+        email="admin@example.test",
+        role=Role.ADMIN,
+        password_hash="not-used-by-local-cli",
+    )
+    base = ["--as-admin", "admin", "--config", str(config)]
+    monkeypatch.setattr("sys.stdin", StringIO("new owner password\n"))
+    assert (
+        main(
+            [
+                "admin",
+                "user",
+                "create",
+                "--username",
+                "owner",
+                "--email",
+                "owner@example.test",
+                "--role",
+                "app_owner",
+                "--password-stdin",
+                *base,
+            ]
+        )
+        == 0
+    )
+    created = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert created["role"] == "app_owner"
+    owner_id = created["id"]
+    assert (
+        main(
+            [
+                "admin",
+                "user",
+                "update",
+                str(owner_id),
+                "--username",
+                "renamed-owner",
+                "--email",
+                "renamed-owner@example.test",
+                "--role",
+                "app_owner",
+                *base,
+            ]
+        )
+        == 0
+    )
+    updated = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert updated["username"] == "renamed-owner"
+    assert (
+        main(
+            [
+                "admin",
+                "user",
+                "deactivate",
+                str(owner_id),
+                "--confirm",
+                *base,
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["active"] is False  # type: ignore[attr-defined]
+    monkeypatch.setattr("sys.stdin", StringIO("reset owner password\n"))
+    assert (
+        main(
+            [
+                "admin",
+                "user",
+                "reset-password",
+                str(owner_id),
+                "--confirm",
+                "--password-stdin",
+                *base,
+            ]
+        )
+        == 0
+    )
+    assert "Reset platform user" in capsys.readouterr().out  # type: ignore[attr-defined]
+    assert main(["admin", "user", "list", *base]) == 0
+    listed = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert {item["username"] for item in listed} == {"admin", "renamed-owner"}
+
+    assert (
+        main(
+            [
+                "settings",
+                "set",
+                "retention.log_days",
+                "45",
+                *base,
+            ]
+        )
+        == 0
+    )
+    changed = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert changed["value"] == 45
+    assert main(["settings", "list", *base]) == 0
+    settings = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    selected = next(item for item in settings if item["key"] == "retention.log_days")
+    assert selected["overridden"] is True
+    assert main(["settings", "clear", "retention.log_days", *base]) == 2
+    assert "--confirm" in capsys.readouterr().out  # type: ignore[attr-defined]
+    assert (
+        main(
+            [
+                "settings",
+                "clear",
+                "retention.log_days",
+                "--confirm",
+                *base,
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == "Override removed.\n"  # type: ignore[attr-defined]
