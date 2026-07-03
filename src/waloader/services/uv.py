@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,11 @@ from waloader.platform import PlatformAdapter
 
 _CREDENTIAL_URL = re.compile(r"(?P<scheme>https?://)[^/@\s]+@")
 _SECRET_QUERY = re.compile(r"(?i)(token|password|passwd|secret|api[_-]?key)=([^&\s]+)")
+_SECRET_ASSIGNMENT = re.compile(
+    r"(?i)\b(token|password|passwd|secret|api[_-]?key)\s*[:=]\s*"
+    r"(?!\[REDACTED\])([^\s,;&]+)"
+)
+_SDK_CONTRACT = 'SDK_VERSION = "0.1"'
 
 
 class UvError(RuntimeError):
@@ -166,7 +172,7 @@ class UvService:
                 timeout=timeout,
             )
         )
-        child_python = _environment_python(environment_dir)
+        child_python = self.platform.virtualenv_python(environment_dir)
 
         pyproject = working_source / "pyproject.toml"
         lock = working_source / "uv.lock"
@@ -202,22 +208,29 @@ class UvService:
             )
 
         sdk_dist = environment_dir.parent / "sdk-dist"
-        results.append(
-            self.runner.run(
-                [
-                    uv_binary,
-                    "build",
-                    "--project",
-                    str(sdk_project_dir),
-                    "--wheel",
-                    "--out-dir",
-                    str(sdk_dist),
-                ],
-                cwd=sdk_project_dir,
-                env=base_env,
-                timeout=timeout,
+        prebuilt = sorted((sdk_project_dir / "dist").glob("waloader_sdk-*.whl"))
+        if prebuilt:
+            source_wheel = prebuilt[-1]
+            _validate_sdk_wheel(source_wheel)
+            sdk_dist.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_wheel, sdk_dist / source_wheel.name)
+        else:
+            results.append(
+                self.runner.run(
+                    [
+                        uv_binary,
+                        "build",
+                        "--project",
+                        str(sdk_project_dir),
+                        "--wheel",
+                        "--out-dir",
+                        str(sdk_dist),
+                    ],
+                    cwd=sdk_project_dir,
+                    env=base_env,
+                    timeout=timeout,
+                )
             )
-        )
         wheels = sorted(sdk_dist.glob("waloader_sdk-*.whl"))
         if not wheels:
             raise UvError("SDK build produced no wheel")
@@ -263,10 +276,28 @@ class UvService:
 def redact_text(value: str) -> str:
     """Remove common URL credentials and secret query values."""
     result = _CREDENTIAL_URL.sub(r"\g<scheme>[REDACTED]@", value)
-    return _SECRET_QUERY.sub(r"\1=[REDACTED]", result)
+    result = _SECRET_QUERY.sub(r"\1=[REDACTED]", result)
+    return _SECRET_ASSIGNMENT.sub(r"\1=[REDACTED]", result)
 
 
-def _environment_python(environment_dir: Path) -> Path:
-    if os.name == "nt":
-        return environment_dir / "Scripts" / "python.exe"
-    return environment_dir / "bin" / "python"
+def _validate_sdk_wheel(path: Path) -> None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            if archive.testzip() is not None:
+                raise UvError("prebuilt SDK wheel contains corrupt members")
+            source = archive.read("waloader_sdk/__init__.py").decode("utf-8")
+            metadata_names = [
+                name
+                for name in archive.namelist()
+                if name.endswith(".dist-info/METADATA")
+            ]
+            if len(metadata_names) != 1:
+                raise UvError("prebuilt SDK wheel metadata is missing or ambiguous")
+            metadata = archive.read(metadata_names[0]).decode(
+                "utf-8",
+                errors="replace",
+            )
+    except (OSError, KeyError, UnicodeDecodeError, zipfile.BadZipFile) as exc:
+        raise UvError(f"prebuilt SDK wheel is invalid: {exc}") from exc
+    if "Name: waloader-sdk\n" not in metadata or _SDK_CONTRACT not in source:
+        raise UvError("prebuilt SDK wheel is incompatible with SDK contract 0.1")

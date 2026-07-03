@@ -10,6 +10,7 @@ from waloader.config import AppConfig, load_config
 from waloader.db import Database, SettingsRepository
 from waloader.paths import ensure_owned_directories
 from waloader.platform import current_platform
+from waloader.sdk_support import resolve_sdk_project_dir
 from waloader.services.administration import (
     AdminOperationsService,
     ConfigurationAdminService,
@@ -21,12 +22,10 @@ from waloader.services.apps import AppService
 from waloader.services.auth import AuthenticationService
 from waloader.services.backups import BackupService, RestoreService
 from waloader.services.caddy import CaddyService
+from waloader.services.controller_requests import ControllerRequestService
 from waloader.services.datasets import DatasetService
-from waloader.services.deployments import DeploymentService
 from waloader.services.health import HealthService
-from waloader.services.maintenance import AppLifecycleService, MaintenanceService
 from waloader.services.ports import PortAllocator
-from waloader.services.preparation import CandidatePreparationService
 from waloader.services.processes import ProcessManager
 
 
@@ -37,13 +36,11 @@ class UIRuntime:
     authentication: AuthenticationService
     apps: AppService
     operations: AppOperationService
-    deployments: DeploymentService
+    requests: ControllerRequestService
     datasets: DatasetService
     app_users: AppUserService
-    lifecycle: AppLifecycleService
     backups: BackupService
     restores: RestoreService
-    maintenance: MaintenanceService
     caddy: CaddyService
     platform_users: PlatformUserAdminService
     configuration: ConfigurationAdminService
@@ -68,16 +65,6 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
     ports = PortAllocator(database, config.ports, platform)
     health = HealthService(processes)
     caddy = CaddyService(database, config, platform)
-    preparation = CandidatePreparationService(database, config, platform)
-    deployments = DeploymentService(
-        database,
-        config,
-        preparation,
-        ports,
-        processes,
-        health,
-        caddy,
-    )
     operations = AppOperationService(
         database,
         config,
@@ -87,27 +74,18 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
         ports=ports,
         caddy=caddy,
     )
-    lifecycle = AppLifecycleService(
-        database,
-        config,
-        processes,
-        ports,
-    )
     backups = BackupService(database, config)
-    repository_root = Path(__file__).resolve().parents[3]
     return UIRuntime(
         config=config,
         database=database,
         authentication=AuthenticationService(database, config.security),
         apps=AppService(database),
         operations=operations,
-        deployments=deployments,
+        requests=ControllerRequestService(database, config),
         datasets=DatasetService(database, config),
         app_users=AppUserService(database, config),
-        lifecycle=lifecycle,
         backups=backups,
         restores=RestoreService(database, config),
-        maintenance=MaintenanceService(database, config, backups, lifecycle),
         caddy=caddy,
         platform_users=PlatformUserAdminService(database),
         configuration=ConfigurationAdminService(database, config_path),
@@ -120,7 +98,6 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
             caddy=caddy,
             backups=backups,
             restores=RestoreService(database, config),
-            maintenance=MaintenanceService(database, config, backups, lifecycle),
         ),
-        sdk_project_dir=repository_root / "sdk",
+        sdk_project_dir=resolve_sdk_project_dir(),
     )

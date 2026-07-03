@@ -8,6 +8,7 @@ from typing import NoReturn
 import streamlit as st
 
 from waloader.domain import AppRecord, Role, RuntimeState
+from waloader.runtime import RuntimeCommandError
 from waloader.services.administration import AdministrationError
 from waloader.services.app_operations import AppOperationError
 from waloader.services.app_users import AppUserError
@@ -49,6 +50,7 @@ _USER_ERRORS = (
     PasswordPolicyError,
     PortAllocationError,
     ProcessManagerError,
+    RuntimeCommandError,
     UvError,
     VersionError,
 )
@@ -131,7 +133,7 @@ def _login(runtime: UIRuntime) -> None:
 
 
 def _sidebar(runtime: UIRuntime, principal: Principal) -> None:
-    st.sidebar.title("WALoader")
+    st.sidebar.markdown("**WALoader**")
     st.sidebar.caption(f"Signed in · {principal.role.value.replace('_', ' ').title()}")
     choices = ["Dashboard", "Account"]
     if principal.role in {Role.ADMIN, Role.APP_OWNER}:
@@ -145,7 +147,7 @@ def _sidebar(runtime: UIRuntime, principal: Principal) -> None:
         choices,
         key=_VIEW,
     )
-    if st.sidebar.button("Sign out", use_container_width=True):
+    if st.sidebar.button("Sign out", width="stretch"):
         token = st.session_state.pop(_TOKEN, None)
         if isinstance(token, str):
             runtime.authentication.revoke_session(token, actor_id=principal.user_id)
@@ -171,7 +173,7 @@ def _dashboard(runtime: UIRuntime, principal: Principal) -> None:
         columns = st.columns(3)
         for index, app in enumerate(apps):
             with columns[index % len(columns)].container(border=True):
-                st.subheader(app.name)
+                st.header(app.name)
                 st.caption(app.description or "No description")
                 st.write(f"Status: **{app.observed_state.value.replace('_', ' ')}**")
                 if (
@@ -181,12 +183,12 @@ def _dashboard(runtime: UIRuntime, principal: Principal) -> None:
                     st.link_button(
                         "Open app",
                         runtime.operations.url(app.slug, app.allocated_port),
-                        use_container_width=True,
+                        width="stretch",
                     )
                 st.button(
                     "Configure",
                     key=f"configure-{app.id}",
-                    use_container_width=True,
+                    width="stretch",
                     on_click=_select_app,
                     args=(app.id,),
                 )
@@ -201,7 +203,7 @@ def _dashboard(runtime: UIRuntime, principal: Principal) -> None:
                 )
                 if st.button("Restore app", key=f"restore-{app.id}"):
                     try:
-                        runtime.lifecycle.restore(
+                        runtime.requests.restore(
                             principal=principal,
                             app_id=app.id,
                             confirmed=confirmed,
@@ -263,7 +265,7 @@ def _create_app(runtime: UIRuntime, principal: Principal) -> None:
                     app_id=app.id,
                     name=concept_name,
                 )
-        result = runtime.deployments.deploy(
+        result = runtime.requests.deploy(
             principal=principal,
             app_id=app.id,
             bundle_payload=bundle.getvalue(),
@@ -334,16 +336,16 @@ def _app_summary(runtime: UIRuntime, principal: Principal, app: AppRecord) -> No
 def _lifecycle(runtime: UIRuntime, principal: Principal, app: AppRecord) -> None:
     first, second, third = st.columns(3)
     try:
-        if first.button("Stop", key=f"stop-{app.id}", use_container_width=True):
-            runtime.operations.stop(principal, app.id)
+        if first.button("Stop", key=f"stop-{app.id}", width="stretch"):
+            runtime.requests.stop(principal, app.id)
             _flash("Application stopped.")
             st.rerun()
-        if second.button("Resume", key=f"resume-{app.id}", use_container_width=True):
-            url = runtime.operations.resume(principal, app.id)
+        if second.button("Resume", key=f"resume-{app.id}", width="stretch"):
+            url = runtime.requests.resume(principal, app.id)
             _flash(f"Application resumed: {url}")
             st.rerun()
-        if third.button("Restart", key=f"restart-{app.id}", use_container_width=True):
-            runtime.operations.restart(principal, app.id)
+        if third.button("Restart", key=f"restart-{app.id}", width="stretch"):
+            runtime.requests.restart(principal, app.id)
             _flash("Application restarted.")
             st.rerun()
     except _USER_ERRORS as exc:
@@ -373,7 +375,7 @@ def _lifecycle(runtime: UIRuntime, principal: Principal, app: AppRecord) -> None
         )
         if st.button("Soft-delete app", key=f"delete-{app.id}"):
             try:
-                runtime.lifecycle.soft_delete(
+                runtime.requests.soft_delete(
                     principal=principal,
                     app_id=app.id,
                     confirmed=confirmed,
@@ -410,7 +412,7 @@ def _update(runtime: UIRuntime, principal: Principal, app: AppRecord) -> None:
             st.error("An updated Markdown bundle is required.")
             return
         try:
-            result = runtime.deployments.deploy(
+            result = runtime.requests.deploy(
                 principal=principal,
                 app_id=app.id,
                 bundle_payload=bundle.getvalue(),
@@ -692,7 +694,7 @@ def _versions_logs(runtime: UIRuntime, principal: Principal, app: AppRecord) -> 
                 }
                 for item in versions
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
     else:

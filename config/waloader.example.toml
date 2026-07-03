@@ -77,6 +77,7 @@ adapter = "null"
 [runtime]
 stop_timeout_seconds = 10.0
 command_poll_seconds = 1.0
+command_timeout_seconds = 3600.0
 controller_lease_seconds = 30
 auto_resume_after_restart = false
 
@@ -84,7 +85,3 @@ auto_resume_after_restart = false
 session_hours = 12
 login_attempts = 5
 login_window_minutes = 15
-
-[debug]
-rich_tracebacks_enabled = true
-rich_tracebacks_show_locals = false

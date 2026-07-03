@@ -1,0 +1,33 @@
+name: cross-platform checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v8
+        with:
+          version: "0.11.21"
+          enable-cache: true
+      - name: Install Python and dependencies
+        run: uv sync --locked --group dev
+      - name: Format
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Type check
+        run: uv run mypy src sdk/src
+      - name: Test
+        run: uv run pytest
+      - name: Build standalone SDK
+        run: uv build sdk --wheel --out-dir sdk/dist
+      - name: Build WALoader with embedded SDK artifacts
+        run: uv build

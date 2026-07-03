@@ -83,8 +83,9 @@ def test_reconcile_marks_identity_mismatch_without_killing(tmp_path: Path) -> No
     assert manager.reconcile() == {app_id: RuntimeState.FAILED}
     assert os.getpid() > 0
     with database.connect() as connection:
-        reason = connection.execute(
-            "SELECT failure_reason FROM runtime_processes WHERE app_id = ?",
+        row = connection.execute(
+            "SELECT pid, failure_reason FROM runtime_processes WHERE app_id = ?",
             (app_id,),
-        ).fetchone()[0]
-    assert "identity changed" in reason
+        ).fetchone()
+    assert row["pid"] is None
+    assert "identity changed" in row["failure_reason"]

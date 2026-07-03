@@ -4,6 +4,12 @@
 application virtual environment through uv. The shared uv cache avoids repeated
 downloads while each app retains an explicit compatible SDK version.
 
+Build the SDK wheel before the main WALoader release. The main wheel carries
+the standalone wheel plus its buildable SDK project as installation data, so
+controller-side deployments work from a fresh installed environment rather
+than relying on the repository or `PYTHONPATH`. An operator may override the
+artifact project with `WALOADER_SDK_PROJECT_DIR` for release engineering.
+
 Child applications may import `waloader_sdk`; they must not import the internal
 `waloader` package. The SDK wheel is tested to contain no platform internals.
 
@@ -52,3 +58,13 @@ launcher context.
 `waloader_sdk.datasets.load_dataset(concept)` scopes the query to the
 launcher's app ID and returns an empty DataFrame when the concept has no current
 upload. `show_no_data_message()` renders the standard italic empty state.
+
+```python
+from waloader_sdk.datasets import load_dataset, show_no_data_message
+
+positions = load_dataset("positions")
+if positions.empty:
+    show_no_data_message()
+```
+
+See `examples/dataset-waloader-bundle.md` for a complete uploadable child app.

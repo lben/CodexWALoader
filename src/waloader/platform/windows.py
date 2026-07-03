@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import signal
 import subprocess
+from pathlib import Path
 
 import psutil
 
@@ -16,6 +17,9 @@ class WindowsPlatformAdapter(PlatformAdapter):
     def spawn_kwargs(self) -> dict[str, object]:
         creation_flag = int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
         return {"creationflags": creation_flag}
+
+    def virtualenv_python(self, environment_dir: Path) -> Path:
+        return environment_dir / "Scripts" / "python.exe"
 
     def graceful_stop(self, process: psutil.Process) -> None:
         try:

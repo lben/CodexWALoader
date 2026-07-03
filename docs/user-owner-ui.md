@@ -73,6 +73,10 @@ The configuration screen provides:
 - soft deletion with explicit confirmation and retained restore in stopped
   state.
 
+Deployment and lifecycle mutations are queued for the single controller. If
+`waloader serve` is not running, the UI reports that requirement without
+starting a scheduler inside Streamlit.
+
 Errors use a shared presentation with a safe, copyable diagnostic. Secrets,
 credential-bearing URLs, and sensitive environment values are redacted.
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -54,7 +53,9 @@ class AppLifecycleService:
         confirmed: bool,
         now: datetime | None = None,
     ) -> None:
-        row = self._authorized_row(principal, app_id, include_deleted=False)
+        row = self._authorized_row(principal, app_id, include_deleted=True)
+        if row["deleted_at"] is not None:
+            return
         if not confirmed:
             raise MaintenanceError("app deletion requires confirmation")
         if self.processes.get(app_id) is not None:
@@ -67,11 +68,13 @@ class AppLifecycleService:
         source = self.config.paths.apps_dir / str(row["slug"])
         archive = self._archive_path(app_id, str(row["slug"]))
         with self.database.maintenance():
-            if archive.exists():
-                raise MaintenanceError("deleted-app archive already exists")
-            if source.exists():
+            if archive.exists() and source.exists():
+                raise MaintenanceError("both active and deleted-app directories exist")
+            if not archive.exists() and source.exists():
                 archive.parent.mkdir(parents=True, exist_ok=True)
                 source.replace(archive)
+            elif not archive.exists():
+                archive.mkdir(parents=True, exist_ok=False)
             try:
                 with self.database.transaction(immediate=True) as connection:
                     cursor = connection.execute(
@@ -117,12 +120,13 @@ class AppLifecycleService:
             raise MaintenanceError("app restore requires confirmation")
         archive = self._archive_path(app_id, str(row["slug"]))
         destination = self.config.paths.apps_dir / str(row["slug"])
-        if not archive.is_dir():
-            raise MaintenanceError("deleted-app archive is missing")
         with self.database.maintenance():
-            if destination.exists():
-                raise MaintenanceError("active app directory already exists")
-            archive.replace(destination)
+            if archive.exists() and destination.exists():
+                raise MaintenanceError("both active and deleted-app directories exist")
+            if archive.is_dir():
+                archive.replace(destination)
+            elif not destination.is_dir():
+                raise MaintenanceError("deleted-app archive is missing")
             try:
                 with self.database.transaction(immediate=True) as connection:
                     connection.execute(
@@ -160,6 +164,11 @@ class AppLifecycleService:
             row = self._authorized_row(principal, app_id, include_deleted=True)
         except MaintenanceError as exc:
             if str(exc) == "app does not exist":
+                for tombstone in self.config.paths.tmp_dir.glob(
+                    f"hard-delete-{app_id}-*"
+                ):
+                    if tombstone.is_dir() and not tombstone.is_symlink():
+                        shutil.rmtree(tombstone)
                 return False
             raise
         if row["deleted_at"] is None:
@@ -195,8 +204,12 @@ class AppLifecycleService:
 
     def _hard_delete_row(self, app_id: int, slug: str) -> None:
         archive = self._archive_path(app_id, slug)
-        tombstone = self.config.paths.tmp_dir / f"hard-delete-{uuid.uuid4().hex}"
+        tombstone = self.config.paths.tmp_dir / f"hard-delete-{app_id}-{slug}"
         with self.database.maintenance():
+            if archive.exists() and tombstone.exists():
+                raise MaintenanceError(
+                    "both deleted-app archive and hard-delete tombstone exist"
+                )
             if archive.exists():
                 tombstone.parent.mkdir(parents=True, exist_ok=True)
                 archive.replace(tombstone)

@@ -19,15 +19,17 @@ from waloader.services.health import HealthResult
 class FakeProcesses:
     def __init__(self) -> None:
         self.running = False
+        self.version_id: int | None = None
         self.starts: list[dict[str, object]] = []
         self.stops = 0
         self.marked = 0
 
     def get(self, _app_id: int) -> object | None:
-        return SimpleNamespace() if self.running else None
+        return SimpleNamespace(version_id=self.version_id) if self.running else None
 
     def start(self, **kwargs: object) -> None:
         self.starts.append(kwargs)
+        self.version_id = int(kwargs["version_id"])
         self.running = True
 
     def stop(self, _app_id: int, *, timeout: float) -> None:
@@ -139,8 +141,8 @@ def test_owner_inspection_resume_stop_and_redacted_logs(tmp_path: Path) -> None:
     command = list(processes.starts[0]["command"])
     assert any(str(item).endswith("waloader_gate.py") for item in command)
     assert processes.marked == 1
-    with pytest.raises(AppOperationError, match="already running"):
-        service.resume(owner, app_id)
+    assert service.resume(owner, app_id) == url
+    assert len(processes.starts) == 1
     service.stop(owner, app_id)
     assert processes.stops == 1
 

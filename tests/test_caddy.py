@@ -74,6 +74,27 @@ def test_caddyfile_generation_validation_and_reload(tmp_path: Path) -> None:
     assert service.status() is None
 
 
+def test_caddy_command_uses_absolute_config_with_relative_data_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = load_config(environ={"WALOADER_DATA_DIR": "relative state"})
+    ensure_owned_directories(config.paths)
+    database = Database(config.paths.database_path)
+    database.migrate()
+    runner = CaddyRunner()
+    CaddyService(
+        database,
+        config,
+        current_platform(),
+        runner=runner,
+    ).validate()
+    config_argument = Path(runner.commands[0][3])
+    assert config_argument.is_absolute()
+    assert config_argument.is_file()
+
+
 def test_caddy_verified_process_wrapper(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

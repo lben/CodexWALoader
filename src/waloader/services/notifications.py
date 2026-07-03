@@ -11,6 +11,7 @@ from typing import Protocol
 from waloader.config import AppConfig
 from waloader.db import Database
 from waloader.domain import RuntimeState
+from waloader.services.uv import redact_text
 
 
 class MailAdapter(Protocol):
@@ -233,4 +234,4 @@ def _safe_subject(value: str) -> str:
 
 
 def _safe_error(error: Exception) -> str:
-    return str(error).replace("\r", " ").replace("\n", " ")[:1000]
+    return redact_text(str(error)).replace("\r", " ").replace("\n", " ")[:1000]

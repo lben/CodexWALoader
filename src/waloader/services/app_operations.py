@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from dataclasses import dataclass
 
@@ -146,8 +145,6 @@ class AppOperationService:
         app = self.apps.get(app_id)
         if app is None or app.current_version is None:
             raise AppOperationError("app has no deployed version to resume")
-        if self.processes.get(app_id) is not None:
-            raise AppOperationError("app is already running")
         with self.database.connect() as connection:
             row = connection.execute(
                 """
@@ -168,17 +165,18 @@ class AppOperationService:
             / "versions"
             / f"{app.current_version:06d}"
         )
-        python = (
-            runtime
-            / ".venv"
-            / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        )
+        python = self.platform.virtualenv_python(runtime / ".venv")
         if not python.is_file():
             raise AppOperationError(
                 "version environment is missing; redeploy before resume"
             )
         port = app.allocated_port or self.ports.reserve(app_id)
         base_path = f"apps/{app.slug}" if self.config.caddy.enabled else ""
+        current = self.processes.get(app_id)
+        if current is not None and current.version_id != int(row["id"]):
+            raise AppOperationError(
+                "a different app version is already running; reconcile first"
+            )
         launch = create_gate_launch(
             runtime_dir=runtime,
             python_binary=str(python),
@@ -201,24 +199,23 @@ class AppOperationService:
         )
         if self.config.caddy.enabled:
             self.caddy.validate()
-        started = False
         try:
-            self.processes.start(
-                app_id=app_id,
-                version_id=int(row["id"]),
-                command=list(launch.command),
-                cwd=source,
-                environment=launch.environment,
-                port=port,
-                runtime_log=(
-                    self.config.paths.logs_dir
-                    / "apps"
-                    / app.slug
-                    / f"{app.current_version:06d}"
-                    / "runtime.log"
-                ),
-            )
-            started = True
+            if current is None:
+                self.processes.start(
+                    app_id=app_id,
+                    version_id=int(row["id"]),
+                    command=list(launch.command),
+                    cwd=source,
+                    environment=launch.environment,
+                    port=port,
+                    runtime_log=(
+                        self.config.paths.logs_dir
+                        / "apps"
+                        / app.slug
+                        / f"{app.current_version:06d}"
+                        / "runtime.log"
+                    ),
+                )
             result = None
             for attempt in range(self.config.health.failure_threshold):
                 result = self.health.check(
@@ -239,7 +236,7 @@ class AppOperationService:
                 self.caddy.reload()
             self.processes.mark_running(app_id)
         except BaseException:
-            if started and self.processes.get(app_id) is not None:
+            if self.processes.get(app_id) is not None:
                 self.processes.stop(
                     app_id,
                     timeout=self.config.runtime.stop_timeout_seconds,

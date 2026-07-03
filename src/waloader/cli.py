@@ -16,8 +16,8 @@ from waloader.domain import Role, UserRecord
 from waloader.paths import PathSafetyError, ensure_owned_directories
 from waloader.platform import current_platform
 from waloader.runtime import (
-    Controller,
     ControllerAlreadyRunning,
+    RuntimeCommandError,
     WALoaderSupervisor,
 )
 from waloader.services import (
@@ -30,6 +30,7 @@ from waloader.services.administration import (
     ConfigurationAdminService,
     PlatformUserAdminService,
 )
+from waloader.services.app_operations import AppOperationError, AppOperationService
 from waloader.services.authorization import AuthorizationError, Principal
 from waloader.services.backups import (
     BackupError,
@@ -38,11 +39,9 @@ from waloader.services.backups import (
     RestoreService,
 )
 from waloader.services.caddy import CaddyError, CaddyService
-from waloader.services.maintenance import (
-    AppLifecycleService,
-    MaintenanceError,
-    MaintenanceService,
-)
+from waloader.services.controller_requests import ControllerRequestService
+from waloader.services.health import HealthService
+from waloader.services.maintenance import MaintenanceError
 from waloader.services.ports import PortAllocator
 from waloader.services.processes import ProcessManager, ProcessManagerError
 from waloader.services.startup import (
@@ -163,13 +162,20 @@ def _parser() -> argparse.ArgumentParser:
 
     app = commands.add_parser("app", help="Inspect and operate child app processes.")
     app_commands = app.add_subparsers(dest="app_command", required=True)
-    for name in ("list", "reconcile"):
-        command = app_commands.add_parser(name)
-        command.add_argument("--config", type=Path, default=None)
-    for name in ("status", "stop"):
+    app_list = app_commands.add_parser("list")
+    app_list.add_argument("--config", type=Path, default=None)
+    app_reconcile = app_commands.add_parser("reconcile")
+    _operator_arguments(app_reconcile)
+    for name in ("status", "stop", "start", "resume", "restart", "logs", "health"):
         command = app_commands.add_parser(name)
         command.add_argument("slug")
         command.add_argument("--config", type=Path, default=None)
+        if name in {"stop", "start", "resume", "restart", "logs", "health"}:
+            command.add_argument(
+                "--as-admin",
+                required=True,
+                help="Active administrator username for authorization and audit.",
+            )
 
     caddy = commands.add_parser("caddy", help="Generate and operate Caddy routing.")
     caddy_commands = caddy.add_subparsers(dest="caddy_command", required=True)
@@ -211,7 +217,7 @@ def _parser() -> argparse.ArgumentParser:
     cleanup = commands.add_parser("cleanup", help="Run retention maintenance.")
     cleanup_commands = cleanup.add_subparsers(dest="cleanup_command", required=True)
     cleanup_run = cleanup_commands.add_parser("run")
-    cleanup_run.add_argument("--config", type=Path, default=None)
+    _operator_arguments(cleanup_run)
 
     startup = commands.add_parser(
         "startup",
@@ -504,37 +510,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                             )
                         )
                     return 0
-                ports = PortAllocator(database, config.ports, platform)
-                lifecycle = AppLifecycleService(
+                principal = _local_admin(database, args.as_admin)
+                result = ControllerRequestService(
                     database,
                     config,
-                    processes,
-                    ports,
-                )
-                result = MaintenanceService(
-                    database,
-                    config,
-                    backups,
-                    lifecycle,
-                ).run_due(force=True)
-                print(
-                    json.dumps(
-                        {
-                            "backup_created": (
-                                result.backup_created if result is not None else None
-                            ),
-                            "backups_deleted": (
-                                list(result.backups_deleted) if result else []
-                            ),
-                            "apps_hard_deleted": (
-                                list(result.apps_hard_deleted) if result else []
-                            ),
-                            "logs_deleted": result.logs_deleted if result else 0,
-                        },
-                        indent=2,
-                        sort_keys=True,
-                    )
-                )
+                ).run_maintenance(principal)
+                print(json.dumps(result, indent=2, sort_keys=True))
                 return 0
             if args.command == "app":
                 if args.app_command == "list":
@@ -548,40 +529,94 @@ def main(argv: Sequence[str] | None = None) -> int:
                     print(json.dumps([dict(row) for row in rows], indent=2))
                     return 0
                 if args.app_command == "reconcile":
-                    process_states = {
-                        str(key): value.value
-                        for key, value in processes.reconcile().items()
-                    }
+                    principal = _local_admin(database, args.as_admin)
+                    process_states = ControllerRequestService(
+                        database,
+                        config,
+                    ).reconcile(principal)
                     print(json.dumps(process_states, indent=2, sort_keys=True))
                     return 0
                 with database.connect() as connection:
                     app_row = connection.execute(
-                        "SELECT id, observed_state FROM apps "
+                        "SELECT id, desired_state, observed_state, current_version, "
+                        "allocated_port FROM apps "
                         "WHERE slug = ? AND deleted_at IS NULL",
                         (args.slug,),
                     ).fetchone()
                 if app_row is None:
                     raise ProcessManagerError("app does not exist")
-                if args.app_command == "stop":
-                    processes.stop(
-                        int(app_row["id"]),
-                        timeout=config.runtime.stop_timeout_seconds,
+                app_id = int(app_row["id"])
+                if args.app_command in {"stop", "start", "resume", "restart"}:
+                    principal = _local_admin(database, args.as_admin)
+                    requests = ControllerRequestService(database, config)
+                    if args.app_command == "stop":
+                        requests.stop(principal, app_id)
+                        print(f"Stopped {args.slug}.")
+                        return 0
+                    if args.app_command in {"start", "resume"}:
+                        print(requests.resume(principal, app_id))
+                        return 0
+                    print(requests.restart(principal, app_id))
+                    return 0
+                if args.app_command in {"logs", "health"}:
+                    principal = _local_admin(database, args.as_admin)
+                    health = HealthService(processes)
+                    operations = AppOperationService(
+                        database,
+                        config,
+                        platform,
+                        processes=processes,
+                        health=health,
+                        ports=PortAllocator(database, config.ports, platform),
+                        caddy=CaddyService(database, config, platform),
                     )
-                    print(f"Stopped {args.slug}.")
-                else:
-                    runtime = processes.get(int(app_row["id"]))
-                    print(
-                        json.dumps(
-                            {
-                                "slug": args.slug,
-                                "state": app_row["observed_state"],
-                                "pid": runtime.identity.pid if runtime else None,
-                                "port": runtime.port if runtime else None,
-                            },
-                            indent=2,
-                            sort_keys=True,
+                    if args.app_command == "logs":
+                        print(operations.read_log(principal, app_id), end="")
+                        return 0
+                    port_value = app_row["allocated_port"]
+                    if port_value is None:
+                        health_result = {
+                            "healthy": False,
+                            "process_alive": False,
+                            "port_open": False,
+                            "http_healthy": False,
+                            "reason": "app has no active allocated port",
+                        }
+                    else:
+                        base_path = f"apps/{args.slug}" if config.caddy.enabled else ""
+                        checked = health.check(
+                            app_id,
+                            host="127.0.0.1",
+                            port=int(port_value),
+                            base_url_path=base_path,
+                            timeout=config.health.timeout_seconds,
                         )
+                        health_result = {
+                            "healthy": checked.healthy,
+                            "process_alive": checked.process_alive,
+                            "port_open": checked.port_open,
+                            "http_healthy": checked.http_healthy,
+                            "reason": checked.reason,
+                        }
+                    print(json.dumps(health_result, indent=2, sort_keys=True))
+                    return 0
+                runtime = processes.get(app_id)
+                print(
+                    json.dumps(
+                        {
+                            "slug": args.slug,
+                            "desired_state": app_row["desired_state"],
+                            "state": app_row["observed_state"],
+                            "version": app_row["current_version"],
+                            "pid": runtime.identity.pid if runtime else None,
+                            "port": (
+                                runtime.port if runtime else app_row["allocated_port"]
+                            ),
+                        },
+                        indent=2,
+                        sort_keys=True,
                     )
+                )
                 return 0
             if args.command == "caddy":
                 service = CaddyService(database, config, platform)
@@ -622,24 +657,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     json.dumps(dict(lease) if lease else {"running": False}, indent=2)
                 )
                 return 0
-            controller_backups = BackupService(database, config)
-            controller_lifecycle = AppLifecycleService(
+            supervisor = WALoaderSupervisor(
                 database,
                 config,
-                processes,
-                PortAllocator(database, config.ports, platform),
+                platform,
+                config_path=args.config,
             )
-            runtime_controller = Controller(
-                database,
-                config,
-                processes,
-                maintenance=MaintenanceService(
-                    database,
-                    config,
-                    controller_backups,
-                    controller_lifecycle,
-                ),
-            )
+            runtime_controller = supervisor.controller
             runtime_controller.start()
             try:
                 reconciliation = runtime_controller.run_once()
@@ -657,6 +681,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (
         AuthenticationError,
         AdministrationError,
+        AppOperationError,
         AuthorizationError,
         BackupError,
         CaddyError,
@@ -666,6 +691,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         PathSafetyError,
         MaintenanceError,
         ProcessManagerError,
+        RuntimeCommandError,
         StartupDefinitionError,
         UvError,
     ) as exc:

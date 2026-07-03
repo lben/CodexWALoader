@@ -121,6 +121,40 @@ def test_safe_dict_has_sections_and_derived_paths() -> None:
     assert value["paths"]["database_path"] == "data/waloader.db"
 
 
+@pytest.mark.parametrize(
+    ("content", "setting"),
+    [
+        ('[app]\npublic_base_url = "tools.example.test"\n', "public_base_url"),
+        (
+            '[app]\npublic_base_url = "https://user:pass@example.test"\n',
+            "public_base_url",
+        ),
+        ('[caddy]\npublic_host = "localhost { respond hacked }"\n', "public_host"),
+        ('[caddy]\npublic_host = "999.1.1.1"\n', "public_host"),
+    ],
+)
+def test_public_urls_and_hosts_reject_unsafe_values(
+    tmp_path: Path,
+    content: str,
+    setting: str,
+) -> None:
+    path = tmp_path / "unsafe.toml"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ConfigError, match=setting):
+        load_config(path, environ={})
+
+
+def test_public_https_url_is_normalized(tmp_path: Path) -> None:
+    path = tmp_path / "safe.toml"
+    path.write_text(
+        '[app]\npublic_base_url = "https://tools.example.test/base/"\n',
+        encoding="utf-8",
+    )
+    assert load_config(path, environ={}).public_base_url == (
+        "https://tools.example.test/base"
+    )
+
+
 def test_checked_in_example_matches_defaults() -> None:
     example = load_config(Path("config/waloader.example.toml"), environ={})
     defaults = load_config(environ={})

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,13 @@ def test_uv_environment_preflight_and_redaction(tmp_path: Path) -> None:
     assert "password" not in redacted
     assert "secret" not in redacted
     assert "[REDACTED]" in redacted
+    assignment = redact_text(
+        "password: plain-text token = another api_key='third' safe=yes"
+    )
+    assert "plain-text" not in assignment
+    assert "another" not in assignment
+    assert "third" not in assignment
+    assert "safe=yes" in assignment
 
 
 def test_candidate_command_order_and_immutable_source(tmp_path: Path) -> None:
@@ -81,10 +89,12 @@ def test_candidate_command_order_and_immutable_source(tmp_path: Path) -> None:
     )
     runner = RecordingRunner()
     service = UvService(load_config(environ={}), current_platform(), runner=runner)
+    sdk_project = tmp_path / "sdk"
+    sdk_project.mkdir()
     prepared = service.prepare_candidate(
         source_dir=source,
         environment_dir=tmp_path / "runtime" / ".venv",
-        sdk_project_dir=Path("sdk"),
+        sdk_project_dir=sdk_project,
     )
     operations = [
         command[1] if command[0] == "uv" else "pytest"
@@ -95,6 +105,69 @@ def test_candidate_command_order_and_immutable_source(tmp_path: Path) -> None:
     assert prepared.tests_run
     assert not (source / "uv.lock").exists()
     assert (prepared.working_source_dir / "uv.lock").is_file()
+
+
+def test_candidate_reuses_valid_prebuilt_sdk_wheel(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "app.py").write_text("pass\n", encoding="utf-8")
+    sdk = tmp_path / "sdk"
+    distribution = sdk / "dist" / "waloader_sdk-0.1.0-py3-none-any.whl"
+    distribution.parent.mkdir(parents=True)
+    with zipfile.ZipFile(distribution, "w") as archive:
+        archive.writestr(
+            "waloader_sdk/__init__.py",
+            'SDK_VERSION = "0.1"\n',
+        )
+        archive.writestr(
+            "waloader_sdk-0.1.0.dist-info/METADATA",
+            "Metadata-Version: 2.4\nName: waloader-sdk\nVersion: 0.1.0\n",
+        )
+    runner = RecordingRunner()
+    prepared = UvService(
+        load_config(environ={}),
+        current_platform(),
+        runner=runner,
+    ).prepare_candidate(
+        source_dir=source,
+        environment_dir=tmp_path / "runtime/.venv",
+        sdk_project_dir=sdk,
+        run_tests=False,
+    )
+    operations = [command[1] for command, _cwd, _env in runner.calls]
+    assert operations == ["venv", "pip"]
+    assert not any(command[1] == "build" for command, _cwd, _env in runner.calls)
+    assert (prepared.environment_dir.parent / "sdk-dist" / distribution.name).is_file()
+
+
+def test_candidate_rejects_incompatible_prebuilt_sdk_wheel(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "app.py").write_text("pass\n", encoding="utf-8")
+    sdk = tmp_path / "sdk"
+    distribution = sdk / "dist" / "waloader_sdk-0.1.0-py3-none-any.whl"
+    distribution.parent.mkdir(parents=True)
+    with zipfile.ZipFile(distribution, "w") as archive:
+        archive.writestr(
+            "waloader_sdk/__init__.py",
+            'SDK_VERSION = "9.9"\n',
+        )
+        archive.writestr(
+            "waloader_sdk-0.1.0.dist-info/METADATA",
+            "Metadata-Version: 2.4\nName: waloader-sdk\nVersion: 0.1.0\n",
+        )
+    service = UvService(
+        load_config(environ={}),
+        current_platform(),
+        runner=RecordingRunner(),
+    )
+    with pytest.raises(UvError, match="incompatible"):
+        service.prepare_candidate(
+            source_dir=source,
+            environment_dir=tmp_path / "runtime/.venv",
+            sdk_project_dir=sdk,
+            run_tests=False,
+        )
 
 
 def test_command_failure_is_redacted(

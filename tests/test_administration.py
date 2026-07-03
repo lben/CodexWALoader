@@ -21,8 +21,6 @@ from waloader.services.authorization import AuthorizationError, Principal
 from waloader.services.backups import BackupService, RestoreService
 from waloader.services.caddy import CaddyService
 from waloader.services.health import HealthService
-from waloader.services.maintenance import AppLifecycleService, MaintenanceService
-from waloader.services.ports import PortAllocator
 from waloader.services.processes import ProcessManager
 
 
@@ -143,12 +141,6 @@ def test_admin_operator_status_backup_diagnostics_and_reconcile(
     health = HealthService(processes)
     caddy = CaddyService(database, config, platform)  # type: ignore[arg-type]
     backups = BackupService(database, config)  # type: ignore[arg-type]
-    lifecycle = AppLifecycleService(
-        database,
-        config,  # type: ignore[arg-type]
-        processes,
-        PortAllocator(database, config.ports, platform),  # type: ignore[attr-defined]
-    )
     service = AdminOperationsService(
         database,
         config,  # type: ignore[arg-type]
@@ -158,12 +150,6 @@ def test_admin_operator_status_backup_diagnostics_and_reconcile(
         caddy=caddy,
         backups=backups,
         restores=RestoreService(database, config),  # type: ignore[arg-type]
-        maintenance=MaintenanceService(
-            database,
-            config,  # type: ignore[arg-type]
-            backups,
-            lifecycle,
-        ),
     )
     with pytest.raises(AuthorizationError):
         service.diagnostics(owner)
@@ -183,9 +169,6 @@ def test_admin_operator_status_backup_diagnostics_and_reconcile(
     assert service.backup_verify(admin, backup.name).valid
     assert service.restore_plan(admin, backup.name).safety_backup_required
     assert service.backup_list(admin)[0].name == backup.name
-    result = service.run_maintenance(admin)
-    assert result is not None
-
     diagnostics = service.diagnostics(admin)
     assert diagnostics["database_integrity"] == "ok"
     assert diagnostics["migrations_pending"] == []

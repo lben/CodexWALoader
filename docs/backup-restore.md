@@ -41,7 +41,7 @@ uv run waloader backup verify BACKUP_NAME --config config/waloader.toml
 uv run waloader restore plan BACKUP_NAME --config config/waloader.toml
 uv run waloader restore verify BACKUP_NAME --config config/waloader.toml
 uv run waloader restore apply BACKUP_NAME --confirm --config config/waloader.toml
-uv run waloader cleanup run --config config/waloader.toml
+uv run waloader cleanup run --as-admin ADMIN --config config/waloader.toml
 ```
 
 The bash/macOS forms are identical.
@@ -95,5 +95,5 @@ leaves the app stopped. Explicit or due hard deletion is idempotent, removes
 the database graph and archive, and releases its port reservation.
 
 Daily controller maintenance runs backup-if-changed, verified-backup retention,
-due hard deletion, and independent log retention. `cleanup run` invokes the
-same idempotent service manually.
+due hard deletion, and independent log retention. `cleanup run` submits the
+same idempotent operation to the live controller.

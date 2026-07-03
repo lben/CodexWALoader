@@ -11,6 +11,8 @@ from waloader.config import AppConfig, load_config
 from waloader.db import AppRepository, Database, UserRepository
 from waloader.domain import Role
 from waloader.paths import ensure_owned_directories
+from waloader.platform import current_platform
+from waloader.runtime import RuntimeCommandService
 from waloader.services.authorization import Principal
 from waloader.services.deployments import DeploymentError, DeploymentService
 from waloader.services.health import HealthResult
@@ -18,6 +20,8 @@ from waloader.services.uv import UvError
 
 
 class FakeUv:
+    platform = current_platform()
+
     @staticmethod
     def environment() -> dict[str, str]:
         return {"SAFE": "yes"}
@@ -263,6 +267,44 @@ def test_initial_deployment_promotes_only_after_health(tmp_path: Path) -> None:
         ).fetchone()[0]
     assert tuple(app) == (1, "running")
     assert deployment == "success"
+
+
+def test_successful_controller_deployment_is_idempotently_recovered(
+    tmp_path: Path,
+) -> None:
+    database, config, principal, app_id, _prior = setup_app(tmp_path, prior=False)
+    processes = FakeProcesses()
+    deployments = service(database, config, processes, {1})
+    command_id = RuntimeCommandService(database).enqueue(
+        idempotency_key="deploy-once",
+        command="app.deploy",
+        app_id=app_id,
+        requested_by=principal.user_id,
+    )
+    first = deployments.deploy(
+        principal=principal,
+        app_id=app_id,
+        bundle_payload=b"bundle",
+        sdk_project_dir=Path("sdk"),
+        runtime_command_id=command_id,
+    )
+    recovered = deployments.deploy(
+        principal=principal,
+        app_id=app_id,
+        bundle_payload=b"bundle",
+        sdk_project_dir=Path("sdk"),
+        runtime_command_id=command_id,
+    )
+    assert recovered == first
+    assert processes.started == [1]
+    with database.connect() as connection:
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM app_versions WHERE app_id = ?",
+                (app_id,),
+            ).fetchone()[0]
+            == 1
+        )
 
 
 def test_authenticated_direct_listener_still_runs_mandatory_wrapper(

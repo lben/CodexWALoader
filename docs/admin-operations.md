@@ -96,7 +96,8 @@ failure.
 The Maintenance tab displays effective retention periods. Manual maintenance
 requires confirmation, creates a changed-state backup when needed, deletes
 only eligible verified old backups, hard-deletes expired retained apps, and
-cleans logs independently.
+cleans logs independently. The request is executed by the single live
+controller rather than by a Streamlit rerun.
 
 ## Diagnostics and audit
 

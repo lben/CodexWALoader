@@ -14,8 +14,16 @@ The runtime separates Streamlit UI reruns from one controller:
 - only the controller claims commands and writes observed runtime state;
 - desired state remains separate from observed process state.
 
-The controller performs startup reconciliation, command processing, crash
-classification/notification, heartbeat renewal, and scheduled maintenance.
+Deploy, stop, resume, restart, deletion, restore, reconciliation, and manual
+maintenance requests are authorized and inserted transactionally. Interactive
+callers require a live controller and wait up to
+`runtime.command_timeout_seconds`; an interrupted controller requeues its
+claimed command when the next exclusive controller starts. The controller
+renews its short crash-detection lease while a long command is executing.
+Deployment bytes are staged under the owned data directory and removed by the
+controller after success or failure. The controller also performs startup
+reconciliation, crash classification/notification, heartbeat renewal, and
+scheduled maintenance.
 Streamlit reruns never create background scheduling threads.
 
 ## Process identity
@@ -36,8 +44,13 @@ only then force-stops the owned tree.
 ```powershell
 uv run waloader app list
 uv run waloader app status APP_SLUG
-uv run waloader app stop APP_SLUG
-uv run waloader app reconcile
+uv run waloader app stop APP_SLUG --as-admin ADMIN
+uv run waloader app start APP_SLUG --as-admin ADMIN
+uv run waloader app resume APP_SLUG --as-admin ADMIN
+uv run waloader app restart APP_SLUG --as-admin ADMIN
+uv run waloader app logs APP_SLUG --as-admin ADMIN
+uv run waloader app health APP_SLUG --as-admin ADMIN
+uv run waloader app reconcile --as-admin ADMIN
 uv run waloader controller status
 uv run waloader controller run-once
 uv run waloader startup generate --target current
@@ -94,3 +107,10 @@ WALoader manually after reboot.
 
 Startup reconciliation validates all stored identities and never trusts
 backed-up or stale PIDs.
+
+When `runtime.auto_resume_after_restart = true`, the supervisor first
+reconciles and clears stale identities, then attempts only apps whose desired
+state is `running` and which have a current immutable version. Failures are
+redacted, persisted, and audited without preventing WALoader itself from
+starting. The default remains `false` so an operator inspects apps after reboot
+or restore.

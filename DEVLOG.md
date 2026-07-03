@@ -336,3 +336,103 @@ This file is append-only. New entries are added at the end.
 - Next action: complete Stage 11 documentation/sample artifacts, packaging and
   recovery/rollback release drills, rendered browser/responsive/accessibility
   verification, and final requirement/security/portability audit.
+
+## 2026-07-03 — Stage 11 in progress: release hardening and external gate
+
+- Summary: Completed the release audit, architecture/troubleshooting/release
+  docs, dataset-aware sample bundle, Windows/macOS/Linux CI matrix, docs/config/
+  CLI consistency tests, wheel/sdist builds, fresh wheel install and migration,
+  native Caddy validation, recovery/rollback drills, and secret/private/path/
+  platform review. Added CLI start/resume/restart/log/health parity, migration
+  006 with persisted periodic HTTP-health thresholds, safe stale-identity
+  clearing and optional startup auto-resume, live controller config refresh,
+  strict public URL/Caddy host validation, broader redaction, and validated
+  prebuilt SDK-wheel reuse.
+- Defects fixed: relative Caddy config paths were duplicated after changing
+  cwd; health interval and auto-resume configuration were previously inert;
+  dynamic controller settings retained a startup snapshot; stale PIDs blocked
+  resume; CLI app operation coverage was incomplete; arbitrary Caddy host text
+  could reach generated config; SDK was rebuilt for every candidate.
+- Validation:
+  - Full safe suite passed 193 tests with 1 optional integration skip and the
+    sandbox-only socket test deselected, at 85.68% coverage.
+  - Formatting, lint, strict typing, and `uv lock --check` passed.
+  - Final WALoader and SDK wheel/sdist pairs built; both final wheels imported
+    from a fresh environment; all six installed migrations applied with none
+    pending.
+  - Bundle/deployment/rollback/recovery drill selection passed all 25 tests.
+  - Native installed Caddy configuration validation passed after its path fix.
+  - Secret-pattern and platform-boundary scans found no release-blocking issue;
+    repository `private/` was not inspected.
+- External blocker: local Streamlit binding requires sandbox escalation. Both
+  the normal bind and required escalation were attempted; escalation was
+  rejected because the approval service reported the current Codex usage cap.
+  The browser-control skill is connected, but no honest rendered test can run
+  without a server. Stage 11 is deliberately left uncommitted and incomplete.
+- Additional external evidence: the real uv candidate reached dependency
+  installation offline, then correctly failed because pytest/SDK dependency
+  distributions were absent and network access was unavailable. Windows and
+  Red Hat native smoke commands remain documented host-matrix follow-up.
+- Next action: when local-bind approval is available, start the prepared
+  production-mode browser fixture, execute and capture the rendered critical/
+  responsive/accessibility flows, fix any defect, rerun affected/full gates,
+  mark Stage 11 complete, and create its single final commit.
+
+## 2026-07-03 — Stage 11 continued: controller integrity and release candidate
+
+- Summary: Ran the broad rendered login/dashboard/create/dataset/app-user/admin
+  gate and 390×844 responsive/accessibility checks. Fixed skipped heading
+  levels and Streamlit's expired width API. Completed a second requirement
+  audit and moved every online deployment/lifecycle/maintenance mutation behind
+  the transactional controller queue.
+- Runtime hardening: Added live-controller enforcement, bounded waits, strict
+  idempotency-key matching, crash requeueing, long-handler lease renewal,
+  restricted upload staging, controller-side cleanup, authorized command
+  handlers, deployment promotion recovery linked to command identity, and
+  idempotent/interruption-safe soft delete, restore, and hard delete.
+- Portability/packaging: Moved virtualenv executable layout into POSIX/Windows
+  adapters. Built the SDK first and embedded its validated wheel plus buildable
+  project in the main WALoader wheel, with installed-prefix resolution instead
+  of source-checkout or `PYTHONPATH` dependence. Added migration 007 for
+  deployment-command identity.
+- Validation:
+  - `ruff format --check .`, `ruff check .`, strict `mypy src sdk/src`, and
+    `uv lock --check` passed.
+  - Final safe suite: 204 passed, 1 optional integration skipped, 1
+    sandbox-denied socket test deselected, 85.51% coverage.
+  - Final bundle/dependency/preparation/deployment/backup/maintenance/controller
+    selection: 61 passed.
+  - Both final wheel/sdist pairs built offline. The release environment imported
+    the final wheels from `site-packages`, found the embedded SDK wheel/source,
+    and applied migrations 001 through 007 with none pending.
+  - Native `caddy validate`, recovery/restore rollback, process termination,
+    command crash recovery, lifecycle interruption recovery, and docs/config/
+    CLI consistency passed.
+- Remaining gate: the host rejected the required clean post-fix Streamlit
+  restart after its approval/usage limit was reached, and browser policy now
+  requires explicit re-authorization of `127.0.0.1:8512`. Stage 11 remains
+  uncommitted until the final admin/responsive/accessibility/console rerun.
+- External evidence: native Windows 11 and Red Hat commands, plus the optional
+  real corporate-index candidate test, remain documented severity-3/external
+  follow-up rather than known application defects.
+
+## 2026-07-03 — Stage 11 complete: WALoader release
+
+- Summary: Completed the clean post-fix browser restart and final release gate
+  at the user-authorized `127.0.0.1:8512` fixture. WALoader is feature-complete
+  against G001 and all eleven implementation milestones are complete.
+- Rendered validation:
+  - Successful production-mode admin login and dashboard rendering.
+  - Correct dashboard and administration H1/H2 hierarchy, including the final
+    Platform users heading.
+  - Configuration, Apps & health, and Backups administration tabs rendered.
+  - The 390×844 mobile dashboard wrapped the HTTP warning, retained a usable
+    app card, and had no horizontal overflow.
+  - Desktop/mobile accessibility smoke found no unlabeled visible controls,
+    missing image alternatives, duplicate IDs, heading skips, or document
+    language/title defect.
+  - Browser console reported no errors or warnings, and the clean server
+    emitted no expired Streamlit width-API warning.
+- Final status: no known severity-1/2 defect remains. Native Windows 11 and Red
+  Hat execution and the real corporate-index uv candidate remain documented
+  external evidence, not release blockers.

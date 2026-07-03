@@ -6,8 +6,10 @@ static validation, dependency installation, and uploaded tests have passed.
 
 ## Transaction
 
-1. Authenticate and authorize the app owner/admin.
-2. Parse and validate the bundle, attachments, paths, dependencies, and policy.
+1. Authenticate and authorize the app owner/admin, transactionally queue the
+   request, and stage bounded upload bytes under the owned data directory.
+2. Let the single controller parse and validate the bundle, attachments, paths,
+   dependencies, and policy.
 3. Create an immutable version and runtime build copy.
 4. Create/sync its virtual environment, install the standalone SDK, and run
    uploaded tests.
@@ -20,6 +22,9 @@ static validation, dependency installation, and uploaded tests have passed.
 10. Atomically mark the candidate current only after all checks succeed.
 
 The current-version database pointer never references an unverified candidate.
+The deployment row is linked to its runtime command. If the controller exits
+after promotion but before command completion, the next exclusive controller
+returns the committed result instead of creating another version.
 
 ## Failure and rollback
 

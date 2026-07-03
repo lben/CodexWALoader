@@ -58,6 +58,8 @@ def test_database_migrate_and_status(tmp_path: Path, capsys: object) -> None:
         "003_dependency_approvals.sql",
         "004_dataset_current_version.sql",
         "005_app_user_auth_version.sql",
+        "006_runtime_health.sql",
+        "007_runtime_command_deployments.sql",
     ]
 
     assert main(["db", "status", "--config", str(config)]) == 0
@@ -166,6 +168,7 @@ def test_serve_uses_streamlit_and_passes_config(
 def test_runtime_and_caddy_inspection_commands(
     tmp_path: Path,
     capsys: object,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data = tmp_path / "state"
     config = tmp_path / "waloader.toml"
@@ -181,6 +184,12 @@ def test_runtime_and_caddy_inspection_commands(
         role=Role.APP_OWNER,
         password_hash="hash",
     )
+    UserRepository(database).create(
+        username="admin",
+        email="admin@example.test",
+        role=Role.ADMIN,
+        password_hash="hash",
+    )
     AppRepository(database).create(
         owner_id=owner.id,
         name="Sample",
@@ -192,7 +201,34 @@ def test_runtime_and_caddy_inspection_commands(
     assert json.loads(capsys.readouterr().out)[0]["slug"] == "sample"  # type: ignore[attr-defined]
     assert main(["app", "status", "sample", *config_args]) == 0
     assert json.loads(capsys.readouterr().out)["state"] == "created"  # type: ignore[attr-defined]
-    assert main(["app", "reconcile", *config_args]) == 0
+    admin_args = ["--as-admin", "admin", *config_args]
+    assert main(["app", "health", "sample", *admin_args]) == 0
+    assert json.loads(capsys.readouterr().out)["healthy"] is False  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        "waloader.cli.AppOperationService.read_log",
+        lambda _self, _principal, _app_id: "safe runtime log\n",
+    )
+    assert main(["app", "logs", "sample", *admin_args]) == 0
+    assert capsys.readouterr().out == "safe runtime log\n"  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        "waloader.cli.ControllerRequestService.resume",
+        lambda _self, _principal, _app_id: "http://localhost:8601",
+    )
+    monkeypatch.setattr(
+        "waloader.cli.ControllerRequestService.restart",
+        lambda _self, _principal, _app_id: "http://localhost:8601",
+    )
+    monkeypatch.setattr(
+        "waloader.cli.ControllerRequestService.reconcile",
+        lambda _self, _principal: {},
+    )
+    assert main(["app", "start", "sample", *admin_args]) == 0
+    assert capsys.readouterr().out == "http://localhost:8601\n"  # type: ignore[attr-defined]
+    assert main(["app", "resume", "sample", *admin_args]) == 0
+    assert capsys.readouterr().out == "http://localhost:8601\n"  # type: ignore[attr-defined]
+    assert main(["app", "restart", "sample", *admin_args]) == 0
+    assert capsys.readouterr().out == "http://localhost:8601\n"  # type: ignore[attr-defined]
+    assert main(["app", "reconcile", *admin_args]) == 0
     assert json.loads(capsys.readouterr().out) == {}  # type: ignore[attr-defined]
     assert main(["controller", "status", *config_args]) == 0
     assert json.loads(capsys.readouterr().out) == {"running": False}  # type: ignore[attr-defined]
@@ -204,7 +240,11 @@ def test_runtime_and_caddy_inspection_commands(
     assert json.loads(capsys.readouterr().out)["running"] is False  # type: ignore[attr-defined]
 
 
-def test_backup_restore_and_cleanup_commands(tmp_path: Path, capsys: object) -> None:
+def test_backup_restore_and_cleanup_commands(
+    tmp_path: Path,
+    capsys: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     data = tmp_path / "state"
     config = tmp_path / "waloader.toml"
     config.write_text(
@@ -213,6 +253,12 @@ def test_backup_restore_and_cleanup_commands(tmp_path: Path, capsys: object) -> 
     )
     database = Database(data / "waloader.db")
     database.migrate()
+    UserRepository(database).create(
+        username="admin",
+        email="admin@example.test",
+        role=Role.ADMIN,
+        password_hash="hash",
+    )
     config_args = ["--config", str(config)]
     assert main(["backup", "create", "--name", "cli-backup", *config_args]) == 0
     created = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
@@ -226,7 +272,11 @@ def test_backup_restore_and_cleanup_commands(tmp_path: Path, capsys: object) -> 
     assert json.loads(capsys.readouterr().out)["safety_backup_required"] is True  # type: ignore[attr-defined]
     assert main(["restore", "apply", "cli-backup", *config_args]) == 2
     assert "explicit confirmation" in capsys.readouterr().out  # type: ignore[attr-defined]
-    assert main(["cleanup", "run", *config_args]) == 0
+    monkeypatch.setattr(
+        "waloader.cli.ControllerRequestService.run_maintenance",
+        lambda _self, _principal: {"ran": True, "logs_deleted": 0},
+    )
+    assert main(["cleanup", "run", "--as-admin", "admin", *config_args]) == 0
     assert "logs_deleted" in json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
 
 

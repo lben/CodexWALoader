@@ -24,6 +24,9 @@ class PortPlatform(PlatformAdapter):
     def graceful_stop(self, process: psutil.Process) -> None:
         del process
 
+    def virtualenv_python(self, environment_dir: Path) -> Path:
+        return environment_dir / "bin" / "python"
+
     def is_port_available(self, host: str, port: int) -> bool:
         del host
         return port not in self.unavailable

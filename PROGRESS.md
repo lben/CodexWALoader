@@ -3,9 +3,9 @@
 ## Current state
 
 - Goal: `G001 — Implement and release WALoader`
-- Current stage: Stage 11 — Documentation, browser verification, and release hardening
-- Phase: ready to implement
-- Last completed stage: Stage 10 — Admin UI and operator experience
+- Current stage: Complete
+- Phase: released
+- Last completed stage: Stage 11 — Documentation, browser verification, and release hardening
 
 ## Stage checklist
 
@@ -20,9 +20,9 @@
 - [x] Stage 8 — Backup, restore, retention, and maintenance
 - [x] Stage 9 — Streamlit user and owner UI
 - [x] Stage 10 — Admin UI and operator experience
-- [ ] Stage 11 — Documentation, browser verification, and release hardening
+- [x] Stage 11 — Documentation, browser verification, and release hardening
 
-## Active acceptance criteria
+## Completed acceptance criteria
 
 - Finish all documentation and sample bundles/apps.
 - Run packaging/install, fresh migration, bundle/deployment/rollback,
@@ -32,27 +32,36 @@
 
 ## Last validation
 
-Stage 10 passed on macOS 26.5.1 with Python 3.12.2:
+Stage 11 release candidate passed on macOS 26.5.1 with Python 3.12.2:
 
 ```text
 ./.venv/bin/ruff format --check .
 ./.venv/bin/ruff check .
 ./.venv/bin/mypy src sdk/src
 ./.venv/bin/pytest -k 'not test_port_probe_detects_occupied_port'
-./.venv/bin/pytest tests/test_administration.py tests/test_ui_app.py \
-  tests/test_cli.py tests/test_startup.py tests/test_supervisor.py \
-  tests/test_controller.py --no-cov -q
+./.venv/bin/pytest tests/test_bundles.py tests/test_dependencies.py \
+  tests/test_preparation.py tests/test_deployments.py tests/test_backups.py \
+  tests/test_maintenance.py tests/test_controller_requests.py --no-cov -q
 UV_CACHE_DIR=... ./.venv/bin/uv lock --check
 ```
 
-Result: formatting, lint, strict typing, and lock checks passed. The safe suite
-passed 178 tests with 1 integration skip and the unchanged native socket test
-deselected, at 85.57% coverage. All 34 focused administration, UI, CLI,
-startup, supervisor, and controller checks passed within the full gate.
+Result: formatting, lint, strict typing, lock, final wheel/sdist builds,
+installed-wheel SDK resolution, seven-migration fresh database, and native
+Caddy validation passed. The safe suite passed 204 tests with 1 optional
+integration skip and the sandbox-denied local-bind test deselected, at 85.51%
+coverage. The final bundle/deployment/rollback/recovery/controller selection
+passed all 61 tests.
 
-## Known blockers
+## Remaining external evidence
 
-None in Stage 10. The standalone SDK artifact rebuild remains a release check
-when package-index access is available. Native Windows and Red Hat execution
-remains a final release-matrix verification item; portable commands are
-documented and adapter contracts will be exercised on every host.
+The broad rendered-browser gate ran login, dashboard, create validation,
+dataset, app-user, admin, 390×844 responsive, and accessibility flows. It found
+and drove fixes for heading semantics and an expired Streamlit width API.
+The clean post-fix restart and final dashboard/admin/responsive/accessibility
+rerun passed at `127.0.0.1:8512`, with no browser-console errors or warnings and
+no Streamlit width-API deprecation output.
+
+The gated real uv candidate reached dependency installation but the offline
+cache lacks registry distributions and network escalation is unavailable.
+Native Windows and Red Hat execution remains severity-3 host-matrix evidence;
+exact commands, adapters, and cross-platform CI are present.

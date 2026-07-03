@@ -40,12 +40,26 @@ For every candidate WALoader:
 4. creates a per-version virtual environment with configured Python;
 5. uses an uploaded lock or generates one in the runtime build copy;
 6. syncs the project using the operator's uv environment;
-7. builds and installs the compatible standalone WALoader SDK wheel;
+7. validates and reuses a compatible prebuilt standalone WALoader SDK wheel
+   from `sdk/dist` when present, otherwise builds it, then installs it;
 8. installs pytest when uploaded tests exist;
 9. runs those tests with bounded, redacted diagnostics.
 
 The shared uv cache avoids repeated downloads. No child package is installed
 globally.
+
+Operators may build the SDK once before deploying apps:
+
+```powershell
+uv build sdk --wheel --out-dir sdk/dist
+```
+
+The bash/macOS command is identical. Build the SDK before the main WALoader
+wheel. The main artifact embeds both the validated SDK wheel and buildable SDK
+project under the installation prefix, so deployments do not depend on a
+source checkout. WALoader checks the wheel archive, distribution name, and
+public SDK contract before reuse. A corrupt or incompatible prebuilt artifact
+fails preparation rather than silently falling back.
 
 ## Corporate uv configuration
 

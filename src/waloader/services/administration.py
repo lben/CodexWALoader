@@ -34,7 +34,6 @@ from waloader.services.backups import (
 )
 from waloader.services.caddy import CaddyService
 from waloader.services.health import HealthResult, HealthService
-from waloader.services.maintenance import MaintenanceResult, MaintenanceService
 from waloader.services.processes import ProcessManager
 from waloader.services.uv import redact_text
 
@@ -364,7 +363,6 @@ class AdminOperationsService:
         caddy: CaddyService,
         backups: BackupService,
         restores: RestoreService,
-        maintenance: MaintenanceService,
     ) -> None:
         self.database = database
         self.config = config
@@ -374,7 +372,6 @@ class AdminOperationsService:
         self.caddy = caddy
         self.backups = backups
         self.restores = restores
-        self.maintenance = maintenance
         self.authorization = AuthorizationService(database)
         self.audit = AuditRepository(database)
         self.apps_repository = AppRepository(database)
@@ -542,12 +539,6 @@ class AdminOperationsService:
         plan = self.restores.plan(name)
         self._audit(principal, "restore.plan", target_id=name)
         return plan
-
-    def run_maintenance(self, principal: Principal) -> MaintenanceResult | None:
-        self.authorization.require_admin(principal)
-        result = self.maintenance.run_due(force=True)
-        self._audit(principal, "maintenance.run")
-        return result
 
     def diagnostics(self, principal: Principal) -> dict[str, object]:
         self.authorization.require_admin(principal)

@@ -94,7 +94,7 @@ def _users(
     principal: Principal,
     show_error: ErrorPresenter,
 ) -> None:
-    st.subheader("Platform users")
+    st.header("Platform users")
     with st.form("admin-platform-user-create"):
         username = st.text_input("Platform username")
         email = st.text_input("Platform email")
@@ -213,7 +213,7 @@ def _configuration(
     principal: Principal,
     show_error: ErrorPresenter,
 ) -> None:
-    st.subheader("Database-managed configuration")
+    st.header("Database-managed configuration")
     st.caption(
         "Only the allowlisted settings below can be changed here. TOML and "
         "environment settings remain visible in diagnostics and keep their "
@@ -231,7 +231,7 @@ def _configuration(
             for item in settings
         ],
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
     by_key = {item.key: item for item in settings}
     selected_key = st.selectbox("Configuration setting", tuple(by_key))
@@ -269,7 +269,7 @@ def _configuration(
             "and routing behavior are fully consistent."
         )
     first, second = st.columns(2)
-    if first.button("Save configuration override", use_container_width=True):
+    if first.button("Save configuration override", width="stretch"):
         try:
             runtime.configuration.set(principal, selected.key, value)
         except Exception as exc:
@@ -284,7 +284,7 @@ def _configuration(
     if second.button(
         "Clear configuration override",
         disabled=not selected.overridden,
-        use_container_width=True,
+        width="stretch",
     ):
         if not clear_confirmed:
             st.error("Override removal requires explicit confirmation.")
@@ -308,7 +308,7 @@ def _apps(
     principal: Principal,
     show_error: ErrorPresenter,
 ) -> None:
-    st.subheader("Applications and health")
+    st.header("Applications and health")
     apps = runtime.administration.apps(principal)
     if not apps:
         st.info("No applications exist.")
@@ -329,7 +329,7 @@ def _apps(
             for item in apps
         ],
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
     by_id = {item.id: item for item in apps}
     app_id = st.selectbox(
@@ -365,7 +365,7 @@ def _apps(
         )
         if st.button("Hard-delete retained app", key=f"hard-delete-{app.id}"):
             try:
-                runtime.lifecycle.hard_delete(
+                runtime.requests.hard_delete(
                     principal=principal,
                     app_id=app.id,
                     confirmed=hard_confirmed,
@@ -382,7 +382,7 @@ def _caddy(
     principal: Principal,
     show_error: ErrorPresenter,
 ) -> None:
-    st.subheader("Caddy routing")
+    st.header("Caddy routing")
     status = runtime.administration.caddy_status(principal)
     st.json(status)
     if not status["enabled"]:
@@ -393,14 +393,14 @@ def _caddy(
     with st.expander("Generated Caddyfile preview"):
         st.code(runtime.administration.caddy_render(principal), language="caddyfile")
     first, second, third = st.columns(3)
-    if first.button("Validate Caddy configuration", use_container_width=True):
+    if first.button("Validate Caddy configuration", width="stretch"):
         try:
             runtime.administration.caddy_validate(principal)
         except Exception as exc:
             show_error(exc)
         else:
             st.success("Caddy configuration is valid.")
-    if second.button("Start Caddy", use_container_width=True):
+    if second.button("Start Caddy", width="stretch"):
         try:
             pid = runtime.administration.caddy_start(principal)
         except Exception as exc:
@@ -408,7 +408,7 @@ def _caddy(
         else:
             _flash(f"Caddy started as PID {pid}.")
             st.rerun()
-    if third.button("Reload Caddy", use_container_width=True):
+    if third.button("Reload Caddy", width="stretch"):
         try:
             runtime.administration.caddy_reload(principal)
         except Exception as exc:
@@ -434,7 +434,7 @@ def _backups(
     principal: Principal,
     show_error: ErrorPresenter,
 ) -> None:
-    st.subheader("Backups and restore planning")
+    st.header("Backups and restore planning")
     if st.button("Create verified backup"):
         try:
             info = runtime.administration.backup_create(principal)
@@ -460,19 +460,19 @@ def _backups(
             for item in backups
         ],
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
     by_name = {item.name: item for item in backups}
     name = st.selectbox("Backup", tuple(by_name))
     first, second = st.columns(2)
-    if first.button("Verify selected backup", use_container_width=True):
+    if first.button("Verify selected backup", width="stretch"):
         try:
             runtime.administration.backup_verify(principal, name)
         except Exception as exc:
             show_error(exc)
         else:
             st.success("Backup manifest, files, checksums, and database are valid.")
-    if second.button("Plan restore", use_container_width=True):
+    if second.button("Plan restore", width="stretch"):
         try:
             plan = runtime.administration.restore_plan(principal, name)
         except Exception as exc:
@@ -498,7 +498,7 @@ def _maintenance(
     principal: Principal,
     show_error: ErrorPresenter,
 ) -> None:
-    st.subheader("Retention maintenance")
+    st.header("Retention maintenance")
     st.write(
         f"Backups: {runtime.config.retention.backup_days} days · "
         f"Logs: {runtime.config.retention.log_days} days · "
@@ -513,24 +513,27 @@ def _maintenance(
             st.error("Manual maintenance requires explicit confirmation.")
         else:
             try:
-                result = runtime.administration.run_maintenance(principal)
+                result = runtime.requests.run_maintenance(principal)
             except Exception as exc:
                 show_error(exc)
             else:
                 st.success("Maintenance completed.")
-                if result is not None:
+                if bool(result.get("ran")):
                     st.json(
                         {
-                            "backup_created": result.backup_created,
-                            "backups_deleted": list(result.backups_deleted),
-                            "apps_hard_deleted": list(result.apps_hard_deleted),
-                            "logs_deleted": result.logs_deleted,
+                            "backup_created": result.get("backup_created"),
+                            "backups_deleted": result.get("backups_deleted", []),
+                            "apps_hard_deleted": result.get(
+                                "apps_hard_deleted",
+                                [],
+                            ),
+                            "logs_deleted": result.get("logs_deleted", 0),
                         }
                     )
 
 
 def _diagnostics(runtime: UIRuntime, principal: Principal) -> None:
-    st.subheader("Diagnostics and audit")
+    st.header("Diagnostics and audit")
     diagnostics = runtime.administration.diagnostics(principal)
     encoded = json.dumps(diagnostics, indent=2, sort_keys=True, default=str)
     st.code(encoded, language="json")
@@ -542,7 +545,7 @@ def _diagnostics(runtime: UIRuntime, principal: Principal) -> None:
     )
     audit = runtime.administration.recent_audit(principal)
     if audit:
-        st.dataframe(audit, hide_index=True, use_container_width=True)
+        st.dataframe(audit, hide_index=True, width="stretch")
     else:
         st.info("No audit events exist.")
 

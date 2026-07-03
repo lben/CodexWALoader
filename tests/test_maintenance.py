@@ -84,6 +84,12 @@ def test_soft_delete_restore_and_retention_hard_delete(tmp_path: Path) -> None:
         confirmed=True,
         now=now,
     )
+    service.soft_delete(
+        principal=principal,
+        app_id=app_id,
+        confirmed=True,
+        now=now,
+    )
     archive = config.paths.deleted_apps_dir / f"{app_id}-sample"
     assert archive.is_dir()
     assert not (config.paths.apps_dir / "sample").exists()
@@ -134,6 +140,56 @@ def test_soft_delete_restore_and_retention_hard_delete(tmp_path: Path) -> None:
         app_id=app_id,
         confirmed=True,
     )
+
+
+def test_lifecycle_recovers_interrupted_directory_switches(tmp_path: Path) -> None:
+    database, config, app_id = representative_state(tmp_path)
+    with database.connect() as connection:
+        owner_id = int(
+            connection.execute(
+                "SELECT owner_id FROM apps WHERE id = ?",
+                (app_id,),
+            ).fetchone()[0]
+        )
+    principal = Principal(owner_id, Role.APP_OWNER)
+    service = lifecycle(database, config)
+    source = config.paths.apps_dir / "sample"
+    archive = config.paths.deleted_apps_dir / f"{app_id}-sample"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    source.replace(archive)
+
+    service.soft_delete(
+        principal=principal,
+        app_id=app_id,
+        confirmed=True,
+    )
+    archive.replace(source)
+    service.restore(
+        principal=principal,
+        app_id=app_id,
+        confirmed=True,
+    )
+    with database.connect() as connection:
+        row = connection.execute(
+            "SELECT deleted_at, desired_state, observed_state FROM apps WHERE id = ?",
+            (app_id,),
+        ).fetchone()
+    assert tuple(row) == (None, "stopped", "stopped")
+
+    service.soft_delete(
+        principal=principal,
+        app_id=app_id,
+        confirmed=True,
+    )
+    tombstone = config.paths.tmp_dir / f"hard-delete-{app_id}-sample"
+    tombstone.parent.mkdir(parents=True, exist_ok=True)
+    archive.replace(tombstone)
+    assert service.hard_delete(
+        principal=principal,
+        app_id=app_id,
+        confirmed=True,
+    )
+    assert not tombstone.exists()
 
 
 def test_maintenance_is_idempotent_and_cleans_old_logs(tmp_path: Path) -> None:

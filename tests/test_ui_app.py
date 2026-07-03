@@ -9,7 +9,12 @@ from streamlit.testing.v1 import AppTest
 
 from waloader.db import AppRepository, Database, UserRepository
 from waloader.domain import Role
+from waloader.platform import current_platform
+from waloader.services.app_operations import AppOperationService
 from waloader.services.auth import PasswordService
+from waloader.services.maintenance import AppLifecycleService
+from waloader.services.ports import PortAllocator
+from waloader.services.processes import ProcessManager
 
 
 def setup_user(
@@ -63,6 +68,43 @@ def new_app_test() -> AppTest:
     return AppTest.from_function(streamlit_entrypoint, default_timeout=10).run()
 
 
+def use_direct_controller_requests(monkeypatch: Any) -> None:
+    """Keep UI unit tests synchronous while production uses the controller queue."""
+
+    class DirectControllerRequests:
+        def __init__(self, database: Database, config: object) -> None:
+            platform = current_platform()
+            processes = ProcessManager(database, platform)
+            ports = PortAllocator(database, config.ports, platform)  # type: ignore[attr-defined]
+            self.operations = AppOperationService(
+                database,
+                config,  # type: ignore[arg-type]
+                platform,
+                processes=processes,
+                ports=ports,
+            )
+            self.lifecycle = AppLifecycleService(
+                database,
+                config,  # type: ignore[arg-type]
+                processes,
+                ports,
+            )
+
+        def stop(self, principal: object, app_id: int) -> None:
+            self.operations.stop(principal, app_id)  # type: ignore[arg-type]
+
+        def soft_delete(self, **kwargs: object) -> None:
+            self.lifecycle.soft_delete(**kwargs)  # type: ignore[arg-type]
+
+        def restore(self, **kwargs: object) -> None:
+            self.lifecycle.restore(**kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        "waloader.ui.runtime.ControllerRequestService",
+        DirectControllerRequests,
+    )
+
+
 def test_bootstrap_empty_state(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.setenv("WALOADER_DATA_DIR", str(tmp_path / "empty-state"))
     at = new_app_test()
@@ -94,6 +136,7 @@ def test_login_failure_empty_dashboard_and_owner_scope(
     assert at.error[0].value == "invalid username or password"
     at = login(at, "other", "other password")
     assert at.title[0].value == "Applications"
+    assert len(at.title) == 1
     assert "No applications yet" in at.info[0].value
     with database.connect() as connection:
         assert (
@@ -233,6 +276,7 @@ def test_dashboard_soft_delete_and_restore_flow(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
+    use_direct_controller_requests(monkeypatch)
     database, owner_id = setup_user(tmp_path, monkeypatch)
     app = AppRepository(database).create(
         owner_id=owner_id,
@@ -290,6 +334,7 @@ def test_dashboard_running_card_versions_logs_and_stop(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
+    use_direct_controller_requests(monkeypatch)
     database, owner_id = setup_user(tmp_path, monkeypatch)
     app = AppRepository(database).create(
         owner_id=owner_id,
@@ -351,10 +396,7 @@ def test_create_and_deploy_form_uses_deployment_service(
             cls.calls.append(kwargs)
             return SimpleNamespace(url="http://example.test/apps/new-app")
 
-    monkeypatch.setattr(
-        "waloader.ui.runtime.DeploymentService",
-        FakeDeployment,
-    )
+    monkeypatch.setattr("waloader.ui.runtime.ControllerRequestService", FakeDeployment)
     at = login(
         new_app_test(),
         "owner",
@@ -441,8 +483,12 @@ def test_admin_users_configuration_reconciliation_backup_and_confirmations(
         slug="admin-sample",
     )
     at = login(new_app_test(), "admin", "administrator password")
+    assert len(at.title) == 1
+    assert [item.value for item in at.header] == ["Admin sample"]
     at = element(at.radio, "Navigation").set_value("Administration").run()
     assert at.title[0].value == "Administration"
+    assert len(at.title) == 1
+    assert "Platform users" in [item.value for item in at.header]
     assert any("controller is not running" in item.value.lower() for item in at.error)
 
     element(at.text_input, "Platform username").input("new-owner")

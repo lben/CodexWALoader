@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 DEFAULT_CONFIG_PATH = Path("config/waloader.toml")
 ALLOWED_MODES = frozenset({"development", "production"})
 ALLOWED_DATASET_EXTENSIONS = frozenset({".csv", ".xlsx", ".xls", ".parquet"})
+_HOST = re.compile(
+    r"^(?:localhost|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)"
+    r"(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*"
+    r"|(?:\d{1,3}\.){3}\d{1,3})$"
+)
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "app": frozenset({"mode", "public_base_url"}),
@@ -72,12 +79,12 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
         {
             "stop_timeout_seconds",
             "command_poll_seconds",
+            "command_timeout_seconds",
             "controller_lease_seconds",
             "auto_resume_after_restart",
         }
     ),
     "security": frozenset({"session_hours", "login_attempts", "login_window_minutes"}),
-    "debug": frozenset({"rich_tracebacks_enabled", "rich_tracebacks_show_locals"}),
 }
 
 DYNAMIC_OVERRIDES = frozenset(
@@ -250,6 +257,7 @@ class NotificationsConfig:
 class RuntimeConfig:
     stop_timeout_seconds: float
     command_poll_seconds: float
+    command_timeout_seconds: float
     controller_lease_seconds: int
     auto_resume_after_restart: bool
 
@@ -259,12 +267,6 @@ class SecurityConfig:
     session_hours: int
     login_attempts: int
     login_window_minutes: int
-
-
-@dataclass(frozen=True, slots=True)
-class DebugConfig:
-    rich_tracebacks_enabled: bool
-    rich_tracebacks_show_locals: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,7 +287,6 @@ class AppConfig:
     notifications: NotificationsConfig
     runtime: RuntimeConfig
     security: SecurityConfig
-    debug: DebugConfig
 
     @property
     def data_dir(self) -> Path:
@@ -392,6 +393,44 @@ def _strings(value: object, name: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in value if item.strip())
 
 
+def _public_url(value: object) -> str:
+    result = _text(value, "app.public_base_url", allow_empty=True)
+    if not result:
+        return ""
+    try:
+        parsed = urlsplit(result)
+    except ValueError as exc:
+        raise ConfigError(f"app.public_base_url is invalid: {exc}") from exc
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ConfigError(
+            "app.public_base_url must be an HTTP(S) URL without credentials, "
+            "query, or fragment"
+        )
+    return result.rstrip("/")
+
+
+def _public_host(value: object) -> str:
+    result = _text(value, "caddy.public_host")
+    if _HOST.fullmatch(result) is None:
+        raise ConfigError(
+            "caddy.public_host must be localhost, an IPv4 address, or a DNS name"
+        )
+    if (
+        result.count(".") == 3
+        and all(part.isdigit() for part in result.split("."))
+        and any(int(part) > 255 for part in result.split("."))
+    ):
+        raise ConfigError("caddy.public_host contains an invalid IPv4 address")
+    return result
+
+
 def _set_override(data: dict[str, Any], dotted: str, value: object) -> None:
     section, key = dotted.split(".", 1)
     current = data.setdefault(section, {})
@@ -453,17 +492,12 @@ def load_config(
     notifications = _table(source, "notifications")
     runtime = _table(source, "runtime")
     security = _table(source, "security")
-    debug = _table(source, "debug")
 
     mode = _text(app.get("mode", "development"), "app.mode")
     if mode not in ALLOWED_MODES:
         allowed = ", ".join(sorted(ALLOWED_MODES))
         raise ConfigError(f"app.mode must be one of: {allowed}")
-    public_base_url = _text(
-        app.get("public_base_url", ""),
-        "app.public_base_url",
-        allow_empty=True,
-    )
+    public_base_url = _public_url(app.get("public_base_url", ""))
     data_dir = Path(_text(paths.get("data_dir", "data"), "paths.data_dir")).expanduser()
     paths_config = PathsConfig(data_dir=data_dir)
 
@@ -584,10 +618,7 @@ def load_config(
         ports=ports_config,
         caddy=CaddyConfig(
             enabled=_bool(caddy.get("enabled", False), "caddy.enabled"),
-            public_host=_text(
-                caddy.get("public_host", "localhost"),
-                "caddy.public_host",
-            ),
+            public_host=_public_host(caddy.get("public_host", "localhost")),
         ),
         uploads=UploadsConfig(
             max_markdown_bundle_mb=_int(
@@ -702,6 +733,10 @@ def load_config(
                 runtime.get("command_poll_seconds", 1.0),
                 "runtime.command_poll_seconds",
             ),
+            command_timeout_seconds=_float(
+                runtime.get("command_timeout_seconds", 3600.0),
+                "runtime.command_timeout_seconds",
+            ),
             controller_lease_seconds=_int(
                 runtime.get("controller_lease_seconds", 30),
                 "runtime.controller_lease_seconds",
@@ -723,16 +758,6 @@ def load_config(
             login_window_minutes=_int(
                 security.get("login_window_minutes", 15),
                 "security.login_window_minutes",
-            ),
-        ),
-        debug=DebugConfig(
-            rich_tracebacks_enabled=_bool(
-                debug.get("rich_tracebacks_enabled", True),
-                "debug.rich_tracebacks_enabled",
-            ),
-            rich_tracebacks_show_locals=_bool(
-                debug.get("rich_tracebacks_show_locals", False),
-                "debug.rich_tracebacks_show_locals",
             ),
         ),
     )

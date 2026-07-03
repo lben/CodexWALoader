@@ -72,6 +72,8 @@ class ProcessManager:
                     command_fingerprint = excluded.command_fingerprint,
                     port = excluded.port,
                     observed_state = 'deploying',
+                    health_failure_count = 0,
+                    last_health_check_at = NULL,
                     failure_reason = '',
                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 """,
@@ -112,6 +114,7 @@ class ProcessManager:
                 UPDATE runtime_processes
                 SET pid = NULL, create_time = NULL, executable = '',
                     command_fingerprint = '', observed_state = 'stopped',
+                    health_failure_count = 0,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE app_id = ?
                 """,
@@ -180,6 +183,8 @@ class ProcessManager:
                 UPDATE runtime_processes
                 SET observed_state = 'running',
                     last_healthy_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                    last_health_check_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                    health_failure_count = 0,
                     failure_reason = ''
                 WHERE app_id = ?
                 """,
@@ -200,7 +205,8 @@ class ProcessManager:
             connection.execute(
                 """
                 UPDATE runtime_processes
-                SET observed_state = 'failed',
+                SET pid = NULL, create_time = NULL, executable = '',
+                    command_fingerprint = '', observed_state = 'failed',
                     last_failed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
                     failure_reason = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE app_id = ?

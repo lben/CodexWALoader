@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "Portable deployment platform for trusted Streamlit applications"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "WALoader contributors" }]
 dependencies = [
   "argon2-cffi>=23.1",
@@ -45,6 +46,14 @@ include = ["waloader*"]
 
 [tool.setuptools.package-data]
 waloader = ["py.typed", "db/migrations/*.sql"]
+
+[tool.setuptools.data-files]
+"waloader-sdk" = ["sdk/README.md", "sdk/pyproject.toml"]
+"waloader-sdk/src/waloader_sdk" = [
+  "sdk/src/waloader_sdk/*.py",
+  "sdk/src/waloader_sdk/py.typed",
+]
+"waloader-sdk/dist" = ["sdk/dist/*.whl"]
 
 [tool.pytest.ini_options]
 addopts = [

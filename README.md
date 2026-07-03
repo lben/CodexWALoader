@@ -13,9 +13,12 @@ cron.
 
 ## Current status
 
-Implementation is proceeding through the internal stages in
-[`goals/G001-complete-waloader.md`](goals/G001-complete-waloader.md). See
-[`PROGRESS.md`](PROGRESS.md) for the current checkpoint.
+The implementation and release gates in
+[`goals/G001-complete-waloader.md`](goals/G001-complete-waloader.md) are green,
+including the final rendered desktop/mobile browser and accessibility pass.
+Native Windows 11 and Red Hat execution remains documented external
+host-matrix evidence; see [`PROGRESS.md`](PROGRESS.md) and
+[`docs/release-evidence.md`](docs/release-evidence.md).
 
 ## Prerequisites
 
@@ -60,7 +63,7 @@ and uv are already available.
 ```powershell
 uv run ruff format --check .
 uv run ruff check .
-uv run mypy src
+uv run mypy src sdk/src
 uv run pytest
 ```
 
@@ -81,14 +84,15 @@ waloader settings list|set|clear
 waloader uv preflight [--config PATH]
 waloader app list
 waloader app status APP_SLUG
-waloader app stop APP_SLUG
-waloader app reconcile
+waloader app stop|start|resume|restart APP_SLUG --as-admin ADMIN
+waloader app logs|health APP_SLUG --as-admin ADMIN
+waloader app reconcile --as-admin ADMIN
 waloader controller status
 waloader controller run-once
 waloader caddy generate|validate|start|status|reload|stop
 waloader backup create|list|verify
 waloader restore plan|verify|apply
-waloader cleanup run
+waloader cleanup run --as-admin ADMIN
 waloader startup generate [--target current|all|systemd|windows|launchd]
 ```
 
@@ -98,6 +102,22 @@ Dataset Concept, app-user, and lifecycle workflows.
 Administrators should also read
 [`docs/admin-operations.md`](docs/admin-operations.md) and
 [`docs/process-management.md`](docs/process-management.md).
+
+## Documentation map
+
+- [Architecture](docs/architecture.md) and
+  [security boundary](docs/security-boundary.md)
+- [Bundle contract and LLM prompt](docs/markdown-bundle-contract.md),
+  [deployment/rollback](docs/deployment.md), and
+  [dependency policy](docs/dependency-policy.md)
+- [User/owner UI](docs/user-owner-ui.md),
+  [administration](docs/admin-operations.md), and
+  [troubleshooting](docs/troubleshooting.md)
+- [Dataset Concepts](docs/dataset-concepts-contract.md),
+  [user management](docs/user-management.md), and [SDK](docs/sdk.md)
+- [Backup/recovery](docs/backup-restore.md),
+  [Caddy/TLS](docs/caddy-reverse-proxy.md), and
+  [release/native-host checks](docs/release-checklist.md)
 
 ## Trust, HTTP, and production
 

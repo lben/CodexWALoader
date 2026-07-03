@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -70,8 +69,13 @@ class DeploymentService:
         sdk_project_dir: Path,
         attachment_uploads: dict[str, bytes] | None = None,
         kind: str = "create",
+        runtime_command_id: int | None = None,
     ) -> DeploymentResult:
         """Reuse one preparation/switch/rollback flow for create and update."""
+        if runtime_command_id is not None:
+            recovered = self.result_for_command(runtime_command_id)
+            if recovered is not None:
+                return recovered
         app_before = self.apps.get(app_id)
         if app_before is None:
             raise DeploymentError("app does not exist")
@@ -118,6 +122,7 @@ class DeploymentService:
             app_id=app_id,
             version_id=candidate.version.id,
             kind=kind,
+            runtime_command_id=runtime_command_id,
         )
 
         old_was_running = self.processes.get(app_id) is not None
@@ -153,6 +158,7 @@ class DeploymentService:
                 app_id=app_id,
                 version_id=candidate.version.id,
                 version_number=candidate.version.version_number,
+                port=port,
             )
         except Exception as exc:
             rolled_back, rollback_error = self._rollback(
@@ -303,11 +309,7 @@ class DeploymentService:
             / "versions"
             / f"{version:06d}"
         )
-        python = (
-            runtime
-            / ".venv"
-            / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        )
+        python = self.preparation.uv.platform.virtualenv_python(runtime / ".venv")
         return create_gate_launch(
             runtime_dir=runtime,
             python_binary=str(python),
@@ -353,14 +355,33 @@ class DeploymentService:
             ),
         )
 
-    def _begin_deployment(self, *, app_id: int, version_id: int, kind: str) -> int:
+    def _begin_deployment(
+        self,
+        *,
+        app_id: int,
+        version_id: int,
+        kind: str,
+        runtime_command_id: int | None,
+    ) -> int:
         with self.database.transaction(immediate=True) as connection:
+            if runtime_command_id is not None:
+                connection.execute(
+                    """
+                    UPDATE deployments
+                    SET status = 'interrupted', runtime_command_id = NULL,
+                        completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE runtime_command_id = ? AND status != 'success'
+                    """,
+                    (runtime_command_id,),
+                )
             cursor = connection.execute(
                 """
-                INSERT INTO deployments(app_id, version_id, kind, status)
-                VALUES (?, ?, ?, 'deploying')
+                INSERT INTO deployments(
+                    app_id, version_id, kind, status, runtime_command_id
+                )
+                VALUES (?, ?, ?, 'deploying', ?)
                 """,
-                (app_id, version_id, kind),
+                (app_id, version_id, kind, runtime_command_id),
             )
             connection.execute(
                 "UPDATE apps SET observed_state = 'deploying' WHERE id = ?",
@@ -370,6 +391,33 @@ class DeploymentService:
         assert cursor.lastrowid is not None
         return int(cursor.lastrowid)
 
+    def result_for_command(self, runtime_command_id: int) -> DeploymentResult | None:
+        """Return a committed deployment after controller completion was interrupted."""
+        with self.database.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT d.id AS deployment_id, d.app_id, d.version_id,
+                       av.version_number, a.allocated_port, a.slug
+                FROM deployments AS d
+                JOIN app_versions AS av ON av.id = d.version_id
+                JOIN apps AS a ON a.id = d.app_id
+                WHERE d.runtime_command_id = ? AND d.status = 'success'
+                """,
+                (runtime_command_id,),
+            ).fetchone()
+        if row is None or row["allocated_port"] is None:
+            return None
+        port = int(row["allocated_port"])
+        return DeploymentResult(
+            deployment_id=int(row["deployment_id"]),
+            app_id=int(row["app_id"]),
+            version_id=int(row["version_id"]),
+            version_number=int(row["version_number"]),
+            port=port,
+            url=self._app_url(str(row["slug"]), port),
+            rolled_back=False,
+        )
+
     def _promote(
         self,
         *,
@@ -377,16 +425,17 @@ class DeploymentService:
         app_id: int,
         version_id: int,
         version_number: int,
+        port: int,
     ) -> None:
         with self.database.transaction(immediate=True) as connection:
             connection.execute(
                 """
                 UPDATE apps SET current_version = ?, desired_state = 'running',
-                    observed_state = 'running',
+                    observed_state = 'running', allocated_port = ?,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE id = ?
                 """,
-                (version_number, app_id),
+                (version_number, port, app_id),
             )
             connection.execute(
                 "UPDATE app_versions SET status = 'deployed' WHERE id = ?",

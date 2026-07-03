@@ -83,7 +83,7 @@ process-start settings. The UI marks these overrides as restart-required.
 | Setting | Default | Allowed / effect | Missing or wrong | Restart |
 | --- | --- | --- | --- | --- |
 | `app.mode` | `development` | `development` enables developer diagnostics; `production` enables production presentation and warnings. | Missing uses default; any other value is rejected. | Yes |
-| `app.public_base_url` | empty | Empty derives local URLs; otherwise records the externally visible base URL, including externally terminated HTTPS. | Non-string rejected; URL semantics are validated before routing. | Yes |
+| `app.public_base_url` | empty | Empty derives local URLs; otherwise an HTTP(S) externally visible base URL, including externally terminated HTTPS. Paths are allowed; credentials, query, and fragment are not. | Invalid/credential-bearing URL rejected before routing. | Yes |
 | `paths.data_dir` | `data` | Any nonempty portable path. Roots all mutable state. | Missing uses default; empty rejected. | Yes |
 
 Derived paths are not independent settings:
@@ -140,7 +140,7 @@ WALOADER_UV_SYSTEM_CERTS
 | `ports.child_app_end` | `8999` | Last child port. | Invalid or reversed range rejected. | No |
 | `ports.caddy_public_port` | `8080` | Unprivileged public Caddy port. | Invalid rejected; bind errors reported. | No |
 | `caddy.enabled` | `false` | Enables generated Caddy routing. | Missing binary/config error cannot weaken authentication. | Yes |
-| `caddy.public_host` | `localhost` | Host used in generated URLs/routes. | Empty rejected. | Yes |
+| `caddy.public_host` | `localhost` | `localhost`, IPv4, or DNS host used for listeners and generated routes. | Empty, invalid IPv4, scheme/path, whitespace, or Caddy syntax rejected. | Yes |
 
 Environment equivalents are `WALOADER_CADDY_ENABLED` and
 `WALOADER_CADDY_PUBLIC_HOST`.
@@ -169,7 +169,7 @@ Environment equivalents are `WALOADER_CADDY_ENABLED` and
 
 | Setting | Default | Allowed / effect | Failure behavior | Dynamic |
 | --- | --- | --- | --- | --- |
-| `health.interval_seconds` | `30.0` | Positive check interval. | Invalid rejected. | Yes |
+| `health.interval_seconds` | `30.0` | Positive controller HTTP-health check interval, persisted per app. | Invalid rejected. | Yes |
 | `health.timeout_seconds` | `5.0` | Positive socket/HTTP timeout. | Invalid rejected. | Yes |
 | `health.failure_threshold` | `3` | Positive consecutive failures before failed. | Invalid rejected. | Yes |
 | `health.production_grace_seconds` | `120` | Nonnegative post-start grace before crash mail. | Invalid rejected. | No |
@@ -183,18 +183,17 @@ Environment equivalents are `WALOADER_CADDY_ENABLED` and
 | `notifications.adapter` | `null` | `null` or `corporate`. The latter uses the injected `send_mail(subject, sender, recipients, html_body)` adapter. | Unknown adapter and enabled corporate delivery without a sender fail validation; missing runtime wiring records a failed delivery. | No |
 | `runtime.stop_timeout_seconds` | `10.0` | Grace before verified force-stop. | Invalid rejected. | No |
 | `runtime.command_poll_seconds` | `1.0` | Controller command polling interval. | Invalid rejected. | No |
+| `runtime.command_timeout_seconds` | `3600.0` | Maximum UI/CLI wait for a queued controller operation, including deployment preparation. | Invalid rejected; a caller timeout does not cancel controller cleanup. | No |
 | `runtime.controller_lease_seconds` | `30` | Positive stale-controller lease. | Invalid rejected. | No |
 | `runtime.auto_resume_after_restart` | `false` | If true, reconciler may resume desired-running apps after checks. | Invalid boolean rejected. | No |
 
-## Security and debug
+## Security
 
 | Setting | Default | Allowed / effect | Failure behavior |
 | --- | --- | --- | --- |
 | `security.session_hours` | `12` | Positive session lifetime. | Invalid rejected. |
 | `security.login_attempts` | `5` | Positive attempts per throttle window. | Invalid rejected. |
 | `security.login_window_minutes` | `15` | Positive throttle window. | Invalid rejected. |
-| `debug.rich_tracebacks_enabled` | `true` | Enables Rich tracebacks in supported modes. | Invalid boolean rejected. |
-| `debug.rich_tracebacks_show_locals` | `false` | `false` protects secrets; enabling is discouraged. | Invalid boolean rejected. |
 
 No password, token, private key, or package-index credential belongs in this
 file. Use the owning corporate tool’s protected configuration and reference it

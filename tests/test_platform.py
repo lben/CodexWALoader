@@ -19,10 +19,16 @@ from waloader.platform import (
 
 
 def test_adapter_contracts() -> None:
-    assert PosixPlatformAdapter().spawn_kwargs() == {"start_new_session": True}
-    windows = WindowsPlatformAdapter().spawn_kwargs()
+    posix = PosixPlatformAdapter()
+    windows_adapter = WindowsPlatformAdapter()
+    assert posix.spawn_kwargs() == {"start_new_session": True}
+    windows = windows_adapter.spawn_kwargs()
     assert isinstance(windows["creationflags"], int)
     assert windows["creationflags"] != 0
+    assert posix.virtualenv_python(Path("venv")) == Path("venv/bin/python")
+    assert windows_adapter.virtualenv_python(Path("venv")) == Path(
+        "venv/Scripts/python.exe"
+    )
     assert current_platform().name == ("windows" if os.name == "nt" else "posix")
 
 

@@ -158,6 +158,10 @@ class PlatformAdapter(ABC):
     def graceful_stop(self, process: psutil.Process) -> None:
         """Request graceful process-tree termination."""
 
+    @abstractmethod
+    def virtualenv_python(self, environment_dir: Path) -> Path:
+        """Return the platform-specific Python path inside a virtual environment."""
+
     def force_stop(self, process: psutil.Process) -> None:
         """Force an owned process tree to exit."""
         children = process.children(recursive=True)
