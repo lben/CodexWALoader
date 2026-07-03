@@ -174,6 +174,7 @@ Environment equivalents are `WALOADER_CADDY_ENABLED` and
 | `health.failure_threshold` | `3` | Positive consecutive failures before failed. | Invalid rejected. | Yes |
 | `health.production_grace_seconds` | `120` | Nonnegative post-start grace before crash mail. | Invalid rejected. | No |
 | `retention.backup_days` | `183` | Positive valid-backup retention. | Invalid rejected; newest valid backup is always kept. | Yes |
+| `retention.factory_reset_backup_days` | `183` | Minimum protection assigned to future verified factory-reset safety backups. | Invalid rejected; existing protection dates are never shortened. | Yes |
 | `retention.log_days` | `183` | Positive log retention. | Invalid rejected. | Yes |
 | `retention.deleted_app_days` | `183` | Positive soft-delete retention. | Invalid rejected. | Yes |
 | `retention.backup_interval_hours` | `24` | Positive schedule interval. | Invalid rejected. | No |
@@ -186,6 +187,10 @@ Environment equivalents are `WALOADER_CADDY_ENABLED` and
 | `runtime.command_timeout_seconds` | `3600.0` | Maximum UI/CLI wait for a queued controller operation, including deployment preparation. | Invalid rejected; a caller timeout does not cancel controller cleanup. | No |
 | `runtime.controller_lease_seconds` | `30` | Positive stale-controller lease. | Invalid rejected. | No |
 | `runtime.auto_resume_after_restart` | `false` | If true, reconciler may resume desired-running apps after checks. | Invalid boolean rejected. | No |
+
+`WALOADER_FACTORY_RESET_BACKUP_DAYS` is the environment equivalent of
+`retention.factory_reset_backup_days`. Factory-reset archive protection is
+independent of ordinary backup retention.
 
 ## Security
 

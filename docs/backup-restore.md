@@ -5,6 +5,11 @@ The default location is `<data_dir>/backups/<timestamp>-g<generation>`.
 Directories beginning with `.incomplete-` are staging debris and are never
 listed as complete backups.
 
+G002 extends the archive contract with explicit `full`, `platform`, `apps`,
+and `apps-with-data` scopes. Existing format-v1 full backups remain supported.
+Scoped creation/import and protected factory-reset archives are delivered in
+the G002 stages recorded in `PROGRESS.md`.
+
 ## Backup contents and consistency
 
 Every WALoader database transaction and SDK child-login write participates in

@@ -24,6 +24,7 @@ def test_defaults() -> None:
     )
     assert config.dependencies_policy.allow_direct_url_dependencies is False
     assert config.runtime.auto_resume_after_restart is False
+    assert config.retention.factory_reset_backup_days == 183
 
 
 def test_toml_and_environment_precedence(tmp_path: Path) -> None:
@@ -79,9 +80,13 @@ def test_environment_boolean_and_opaque_private_reference(tmp_path: Path) -> Non
 def test_dynamic_overrides_are_allowlisted() -> None:
     config = load_config(
         environ={},
-        database_overrides={"health.failure_threshold": 7},
+        database_overrides={
+            "health.failure_threshold": 7,
+            "retention.factory_reset_backup_days": 365,
+        },
     )
     assert config.health.failure_threshold == 7
+    assert config.retention.factory_reset_backup_days == 365
     with pytest.raises(ConfigError, match="not dynamically mutable"):
         load_config(
             environ={},
@@ -159,3 +164,16 @@ def test_checked_in_example_matches_defaults() -> None:
     example = load_config(Path("config/waloader.example.toml"), environ={})
     defaults = load_config(environ={})
     assert example == defaults
+
+
+def test_factory_reset_retention_environment_and_validation(tmp_path: Path) -> None:
+    from_environment = load_config(environ={"WALOADER_FACTORY_RESET_BACKUP_DAYS": "91"})
+    assert from_environment.retention.factory_reset_backup_days == 91
+
+    path = tmp_path / "invalid.toml"
+    path.write_text(
+        "[retention]\nfactory_reset_backup_days = 0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="factory_reset_backup_days"):
+        load_config(path, environ={})

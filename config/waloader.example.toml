@@ -64,6 +64,7 @@ production_grace_seconds = 120
 
 [retention]
 backup_days = 183
+factory_reset_backup_days = 183
 log_days = 183
 deleted_app_days = 183
 backup_interval_hours = 24

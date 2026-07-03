@@ -2,6 +2,12 @@
 
 from waloader.domain.models import (
     AppRecord,
+    ArchiveConflict,
+    ArchiveImportMode,
+    ArchiveImportPlan,
+    ArchivePurpose,
+    ArchiveScope,
+    ArchiveSelection,
     DesiredState,
     Role,
     RuntimeState,
@@ -12,6 +18,12 @@ from waloader.domain.transitions import InvalidStateTransition, transition_runti
 
 __all__ = [
     "AppRecord",
+    "ArchiveConflict",
+    "ArchiveImportMode",
+    "ArchiveImportPlan",
+    "ArchivePurpose",
+    "ArchiveScope",
+    "ArchiveSelection",
     "DesiredState",
     "InvalidStateTransition",
     "Role",

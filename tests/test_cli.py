@@ -60,6 +60,7 @@ def test_database_migrate_and_status(tmp_path: Path, capsys: object) -> None:
         "005_app_user_auth_version.sql",
         "006_runtime_health.sql",
         "007_runtime_command_deployments.sql",
+        "008_portable_archives.sql",
     ]
 
     assert main(["db", "status", "--config", str(config)]) == 0

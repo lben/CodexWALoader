@@ -436,3 +436,27 @@ This file is append-only. New entries are added at the end.
 - Final status: no known severity-1/2 defect remains. Native Windows 11 and Red
   Hat execution and the real corporate-index uv candidate remain documented
   external evidence, not release blockers.
+
+## 2026-07-03 — G002 Stage 0: archive contract and upgrade foundation
+
+- Summary: Defined portable archive scope, purpose, selection, conflict, and
+  import-plan domain contracts. Added migration 008 for archive identity,
+  format/scope/purpose/app-data/protection metadata, import idempotency,
+  factory-reset plans/requests, and durable reset outcomes.
+- Compatibility: Existing backup rows upgrade as format-v1, manual, full
+  archives with app data. The focused upgrade test constructs the released
+  seven-migration G001 schema, inserts legacy backup metadata, applies the new
+  migration, and verifies defaults and integrity.
+- Configuration: Added independently dynamic
+  `retention.factory_reset_backup_days`, default 183, including TOML,
+  environment, database override, example, safe-display, and documentation
+  coverage. Existing protection dates will be archive metadata and therefore
+  cannot be shortened by later setting changes.
+- Validation:
+  - Archive/config/database/backup/docs selection: 37 passed.
+  - Full safe suite: 209 passed, 1 optional integration skipped, 1
+    sandbox-denied socket test deselected, 85.73% coverage.
+  - Formatting, lint, and strict typing passed.
+- Private-path review: no repository `private/` content was enumerated or read.
+- Next action: implement all scoped archive payloads, verification, plans, and
+  rollback-safe full/platform/app restore or import in Stage 1.

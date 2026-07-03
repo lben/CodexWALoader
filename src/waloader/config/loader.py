@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import tomllib
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -70,7 +71,13 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "retention": frozenset(
-        {"backup_days", "log_days", "deleted_app_days", "backup_interval_hours"}
+        {
+            "backup_days",
+            "factory_reset_backup_days",
+            "log_days",
+            "deleted_app_days",
+            "backup_interval_hours",
+        }
     ),
     "notifications": frozenset(
         {"enabled", "sender_email", "cooldown_minutes", "adapter"}
@@ -97,6 +104,7 @@ DYNAMIC_OVERRIDES = frozenset(
         "notifications.enabled",
         "notifications.cooldown_minutes",
         "retention.backup_days",
+        "retention.factory_reset_backup_days",
         "retention.log_days",
         "retention.deleted_app_days",
     }
@@ -240,6 +248,7 @@ class HealthConfig:
 @dataclass(frozen=True, slots=True)
 class RetentionConfig:
     backup_days: int
+    factory_reset_backup_days: int
     log_days: int
     deleted_app_days: int
     backup_interval_hours: int
@@ -452,10 +461,15 @@ def _apply_environment(data: dict[str, Any], environ: dict[str, str]) -> None:
         "WALOADER_UV_SYSTEM_CERTS": "uv.system_certs",
         "WALOADER_CADDY_ENABLED": "caddy.enabled",
         "WALOADER_CADDY_PUBLIC_HOST": "caddy.public_host",
+        "WALOADER_FACTORY_RESET_BACKUP_DAYS": ("retention.factory_reset_backup_days"),
     }
     for environment_name, dotted in mapping.items():
         if environment_name in environ:
-            _set_override(data, dotted, environ[environment_name])
+            value: object = environ[environment_name]
+            if environment_name == "WALOADER_FACTORY_RESET_BACKUP_DAYS":
+                with suppress(ValueError):
+                    value = int(environ[environment_name])
+            _set_override(data, dotted, value)
 
 
 def load_config(
@@ -704,6 +718,10 @@ def load_config(
             backup_days=_int(
                 retention.get("backup_days", 183),
                 "retention.backup_days",
+            ),
+            factory_reset_backup_days=_int(
+                retention.get("factory_reset_backup_days", 183),
+                "retention.factory_reset_backup_days",
             ),
             log_days=_int(retention.get("log_days", 183), "retention.log_days"),
             deleted_app_days=_int(
