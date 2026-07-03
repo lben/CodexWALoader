@@ -264,3 +264,35 @@ This file is append-only. New entries are added at the end.
 - Next action: implement Stage 9 Streamlit platform login/password,
   owner dashboard, create/deploy/retry, app lifecycle/configuration, datasets,
   app users, versions/status/logs, and application tests.
+
+## 2026-07-03 — Stage 9: Streamlit user and owner UI
+
+- Summary: Added the foreground Streamlit entry point and shared service graph;
+  platform login/logout/session/password flows; role-scoped responsive app
+  cards; production HTTP warning; service-backed live slug preview; create,
+  deploy, retry, update, stop, resume, restart, soft-delete, and restore flows;
+  initial and managed Dataset Concepts with schema-diff confirmation; complete
+  app-user, password-reset, observation, and evidence-attachment workflows;
+  version/status/log views; and shared redacted diagnostics.
+- Files changed: app operation service; thin Streamlit UI/runtime; CLI serve
+  entry point; app slug preview service; owner UI documentation and README;
+  UI, service, slug, and CLI tests; progress and log.
+- Tests added: bootstrap empty state, generic failed login, owner scoping,
+  dashboard empty/running cards and links, slug availability, create and
+  initial concepts, failed-create retry, update dispatch, Dataset Concept
+  create/upload/schema-confirm/delete, app-user CRUD/status/password/evidence,
+  auth setting, app archive/restore, versions/logs/stop, production HTTP
+  warning, validation errors, and password change/relogin.
+- Validation:
+  - `ruff format --check .` and `ruff check .` passed.
+  - `mypy src sdk/src` passed in strict mode.
+  - Safe suite passed: 167 tests, 1 integration skip, 1 previously green socket
+    test deselected, 85.07% coverage.
+  - Focused UI/app-operation/slug/CLI suite passed all 23 tests.
+  - `uv lock --check` passed with a repository-external temporary cache.
+- Known issues: no Stage 9 severity-1/2 defect is known. Rendered browser,
+  responsive, and accessibility verification remains a Stage 11 release gate.
+  The previously recorded standalone SDK artifact rebuild and native
+  Windows/Red Hat release checks remain pending for available infrastructure.
+- Next action: implement Stage 10 administration panels, complete CLI parity,
+  and generate portable user-level startup definitions.

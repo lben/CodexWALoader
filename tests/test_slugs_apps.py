@@ -48,6 +48,15 @@ def test_app_service_enforces_role_and_uniqueness(tmp_path: Path) -> None:
     )
     assert app.slug == "positions-dashboard"
     assert app.authentication_required
+    assert not service.preview_slug(
+        Principal(owner.id, Role.APP_OWNER),
+        "Positions Dashboard",
+    ).available
+    preview = service.preview_slug(
+        Principal(owner.id, Role.APP_OWNER),
+        "Client P&L",
+    )
+    assert (preview.slug, preview.available) == ("client-p-l", True)
     with pytest.raises(AppServiceError, match="already taken"):
         service.create(
             principal=Principal(owner.id, Role.APP_OWNER),
@@ -57,4 +66,14 @@ def test_app_service_enforces_role_and_uniqueness(tmp_path: Path) -> None:
         service.create(
             principal=Principal(app_user.id, Role.APP_USER),
             name="Forbidden",
+        )
+    with pytest.raises(AuthorizationError, match="app-owner"):
+        service.preview_slug(
+            Principal(app_user.id, Role.APP_USER),
+            "Forbidden",
+        )
+    with pytest.raises(AppServiceError, match="reserved"):
+        service.create(
+            principal=Principal(owner.id, Role.APP_OWNER),
+            name="Admin",
         )

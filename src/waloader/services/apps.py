@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 
 from waloader.db import AppRepository, AuditRepository, Database
 from waloader.domain import AppRecord, Role, RuntimeState
@@ -11,11 +12,17 @@ from waloader.services.authorization import (
     AuthorizationService,
     Principal,
 )
-from waloader.services.slugs import generate_slug
+from waloader.services.slugs import SlugError, generate_slug
 
 
 class AppServiceError(ValueError):
     """Raised for user-correctable app metadata errors."""
+
+
+@dataclass(frozen=True, slots=True)
+class SlugPreview:
+    slug: str
+    available: bool
 
 
 class AppService:
@@ -38,7 +45,10 @@ class AppService:
         clean_name = name.strip()
         if not clean_name:
             raise AppServiceError("app name is required")
-        slug = generate_slug(clean_name)
+        try:
+            slug = generate_slug(clean_name)
+        except SlugError as exc:
+            raise AppServiceError(str(exc)) from exc
         try:
             app = self.apps.create(
                 owner_id=principal.user_id,
@@ -58,6 +68,28 @@ class AppService:
             details={"slug": slug},
         )
         return app
+
+    def preview_slug(self, principal: Principal, name: str) -> SlugPreview:
+        """Return the deterministic slug and current database availability."""
+        if principal.role not in {Role.ADMIN, Role.APP_OWNER}:
+            raise AuthorizationError("app-owner access is required")
+        clean_name = name.strip()
+        if not clean_name:
+            raise AppServiceError("app name is required")
+        try:
+            slug = generate_slug(clean_name)
+        except SlugError as exc:
+            raise AppServiceError(str(exc)) from exc
+        with self.database.connect() as connection:
+            collision = connection.execute(
+                """
+                SELECT 1 FROM apps
+                WHERE name = ? COLLATE NOCASE OR slug = ? COLLATE NOCASE
+                LIMIT 1
+                """,
+                (clean_name, slug),
+            ).fetchone()
+        return SlugPreview(slug=slug, available=collision is None)
 
     def set_authentication_required(
         self,

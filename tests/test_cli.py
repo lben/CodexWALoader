@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -133,6 +134,32 @@ def test_uv_preflight_command(
     )
     assert main(["uv", "preflight"]) == 0
     assert capsys.readouterr().out == "preflight ok\n"  # type: ignore[attr-defined]
+
+
+def test_serve_uses_streamlit_and_passes_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "waloader.toml"
+    config.write_text(
+        f'[paths]\ndata_dir = "{(tmp_path / "state").as_posix()}"\n',
+        encoding="utf-8",
+    )
+    seen: dict[str, object] = {}
+
+    def run(command: list[str], **kwargs: object) -> object:
+        seen.update(command=command, **kwargs)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("waloader.cli.subprocess.run", run)
+    assert main(["serve", "--config", str(config)]) == 0
+    command = seen["command"]
+    assert isinstance(command, list)
+    assert command[1:4] == ["-m", "streamlit", "run"]
+    environment = seen["env"]
+    assert isinstance(environment, dict)
+    assert environment["WALOADER_CONFIG_FILE"] == str(config)
+    assert seen["shell"] is False
 
 
 def test_runtime_and_caddy_inspection_commands(

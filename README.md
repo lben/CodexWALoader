@@ -35,6 +35,7 @@ uv sync --group dev
 Copy-Item config/waloader.example.toml config/waloader.toml
 uv run waloader version
 uv run waloader config validate --config config/waloader.toml
+uv run waloader serve --config config/waloader.toml
 uv run pytest
 ```
 
@@ -45,6 +46,7 @@ uv sync --group dev
 cp config/waloader.example.toml config/waloader.toml
 uv run waloader version
 uv run waloader config validate --config config/waloader.toml
+uv run waloader serve --config config/waloader.toml
 uv run pytest
 ```
 
@@ -68,6 +70,7 @@ Equivalent bash commands are identical.
 
 ```text
 waloader version
+waloader serve [--config PATH]
 waloader config validate [--config PATH]
 waloader config show [--config PATH]
 waloader db migrate [--config PATH]
@@ -85,6 +88,10 @@ waloader backup create|list|verify
 waloader restore plan|verify|apply
 waloader cleanup run
 ```
+
+The first account is created with `waloader admin bootstrap`. See
+[`docs/user-owner-ui.md`](docs/user-owner-ui.md) for login, deployment,
+Dataset Concept, app-user, and lifecycle workflows.
 
 ## Trust, HTTP, and production
 

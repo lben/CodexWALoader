@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import os
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -44,6 +46,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("version", help="Show the WALoader version.")
+    serve = commands.add_parser("serve", help="Run the WALoader Streamlit UI.")
+    serve.add_argument("--config", type=Path, default=None)
 
     config = commands.add_parser("config", help="Validate or display configuration.")
     config_commands = config.add_subparsers(dest="config_command", required=True)
@@ -198,6 +202,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             uv_result = UvService(config, current_platform()).preflight()
             print(uv_result.stdout or "uv preflight passed.")
             return 0
+        if args.command == "serve":
+            environment = dict(os.environ)
+            if args.config is not None:
+                environment["WALOADER_CONFIG_FILE"] = str(args.config)
+            command = [
+                sys.executable,
+                "-m",
+                "streamlit",
+                "run",
+                str(Path(__file__).parent / "ui" / "app.py"),
+                "--server.address",
+                "127.0.0.1" if config.caddy.enabled else config.caddy.public_host,
+                "--server.port",
+                str(config.ports.waloader_port),
+                "--server.headless",
+                "true",
+            ]
+            if config.caddy.enabled:
+                command.extend(["--server.baseUrlPath", "waloader"])
+            return subprocess.run(
+                command,
+                env=environment,
+                check=False,
+                shell=False,
+            ).returncode
         if args.command in {
             "app",
             "backup",
