@@ -460,3 +460,37 @@ This file is append-only. New entries are added at the end.
 - Private-path review: no repository `private/` content was enumerated or read.
 - Next action: implement all scoped archive payloads, verification, plans, and
   rollback-safe full/platform/app restore or import in Stage 1.
+
+## 2026-07-03 — G002 Stage 1: scoped archives and selective restore
+
+- Summary: Introduced format-v2 verified archives with `full`, `platform`,
+  `apps`, and `apps-with-data` scopes while preserving format-v1 full-restore
+  compatibility. Added configurable aggregate/file/record limits and scope,
+  purpose, selected-app, app-data, archive identity, and protection reporting.
+- Exact selection: Selective archives use canonical logical records rather
+  than a copied SQLite database. Definition-only archives omit dataset
+  versions, app users/observations, evidence attachments, app-scoped uploads,
+  notifications, and dataset files. Platform archives contain no app records
+  or files. Tests add unselected and case-colliding/tampered content and prove
+  the verifier rejects it.
+- Restore/import: Platform replacement is blocked when target apps exist.
+  App imports map owners explicitly or by matching username, create new IDs,
+  remap versions/deployments/concepts/datasets/users/attachments/audits, reject
+  slug/name/path/notification and duplicate-import conflicts, preserve retained
+  state, and publish staged files inside the database transaction boundary.
+  An injected post-publish failure rolls back both database rows and files.
+- Portability/security: New full archives scrub sessions, runtime commands,
+  leases, PIDs, command identities, ports, health state, and environments.
+  Selective verification enforces portable paths, declared hashes/sizes,
+  reference ownership, resource limits, and no private contents.
+- Interfaces/docs: Extended the administrator facade and CLI with scope/app
+  selection, owner/slug/name maps, conflict plans, richer archive JSON, and
+  selective-operation admin checks. Updated configuration, backup/recovery,
+  administration, and README references.
+- Validation:
+  - Focused archive/backup/CLI/admin/config/docs selection passed.
+  - Full safe suite: 223 passed, 1 optional integration skipped, 1
+    sandbox-denied socket test deselected, 85.06% coverage.
+  - Formatting, lint, and strict typing passed.
+- Next action: expose explicit migration commands that compose these services,
+  then add target port allocation and environment preparation in Stage 2.

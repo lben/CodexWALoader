@@ -90,8 +90,8 @@ waloader app reconcile --as-admin ADMIN
 waloader controller status
 waloader controller run-once
 waloader caddy generate|validate|start|status|reload|stop
-waloader backup create|list|verify
-waloader restore plan|verify|apply
+waloader backup create|list|verify [--scope full|platform|apps|apps-with-data]
+waloader restore plan|verify|apply [--owner-map/--slug-map/--name-map]
 waloader cleanup run --as-admin ADMIN
 waloader startup generate [--target current|all|systemd|windows|launchd]
 ```

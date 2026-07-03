@@ -25,6 +25,7 @@ def test_defaults() -> None:
     assert config.dependencies_policy.allow_direct_url_dependencies is False
     assert config.runtime.auto_resume_after_restart is False
     assert config.retention.factory_reset_backup_days == 183
+    assert config.archives.max_archive_mb == 10_240
 
 
 def test_toml_and_environment_precedence(tmp_path: Path) -> None:

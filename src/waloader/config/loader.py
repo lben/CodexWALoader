@@ -53,6 +53,7 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
             "default_excel_sheet_name",
         }
     ),
+    "archives": frozenset({"max_archive_mb", "max_files", "max_record_rows"}),
     "dependencies_policy": frozenset(
         {
             "allow_app_dependencies",
@@ -229,6 +230,13 @@ class UploadsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ArchivesConfig:
+    max_archive_mb: int
+    max_files: int
+    max_record_rows: int
+
+
+@dataclass(frozen=True, slots=True)
 class DependencyPolicyConfig:
     allow_app_dependencies: bool
     allow_direct_url_dependencies: bool
@@ -290,6 +298,7 @@ class AppConfig:
     ports: PortsConfig
     caddy: CaddyConfig
     uploads: UploadsConfig
+    archives: ArchivesConfig
     dependencies_policy: DependencyPolicyConfig
     health: HealthConfig
     retention: RetentionConfig
@@ -500,6 +509,7 @@ def load_config(
     ports = _table(source, "ports")
     caddy = _table(source, "caddy")
     uploads = _table(source, "uploads")
+    archives = _table(source, "archives")
     policy = _table(source, "dependencies_policy")
     health = _table(source, "health")
     retention = _table(source, "retention")
@@ -671,6 +681,20 @@ def load_config(
             default_excel_sheet_name=_text(
                 uploads.get("default_excel_sheet_name", "Sheet1"),
                 "uploads.default_excel_sheet_name",
+            ),
+        ),
+        archives=ArchivesConfig(
+            max_archive_mb=_int(
+                archives.get("max_archive_mb", 10_240),
+                "archives.max_archive_mb",
+            ),
+            max_files=_int(
+                archives.get("max_files", 100_000),
+                "archives.max_files",
+            ),
+            max_record_rows=_int(
+                archives.get("max_record_rows", 1_000_000),
+                "archives.max_record_rows",
             ),
         ),
         dependencies_policy=DependencyPolicyConfig(

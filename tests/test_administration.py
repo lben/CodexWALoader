@@ -7,7 +7,7 @@ from argon2 import PasswordHasher
 
 from waloader.config import load_config
 from waloader.db import AppRepository, Database, UserRepository
-from waloader.domain import Role
+from waloader.domain import ArchiveScope, ArchiveSelection, Role
 from waloader.paths import ensure_owned_directories
 from waloader.platform import current_platform
 from waloader.services.administration import (
@@ -166,9 +166,22 @@ def test_admin_operator_status_backup_diagnostics_and_reconcile(
     assert "/waloader" in service.caddy_render(admin)
 
     backup = service.backup_create(admin)
+    with pytest.raises(AuthorizationError):
+        service.backup_create(
+            owner,
+            selection=ArchiveSelection(ArchiveScope.APPS, ("sample",)),
+        )
+    selective = service.backup_create(
+        admin,
+        selection=ArchiveSelection(ArchiveScope.APPS, ("sample",)),
+    )
+    assert selective.scope is ArchiveScope.APPS
     assert service.backup_verify(admin, backup.name).valid
     assert service.restore_plan(admin, backup.name).safety_backup_required
-    assert service.backup_list(admin)[0].name == backup.name
+    assert {item.name for item in service.backup_list(admin)} == {
+        backup.name,
+        selective.name,
+    }
     diagnostics = service.diagnostics(admin)
     assert diagnostics["database_integrity"] == "ok"
     assert diagnostics["migrations_pending"] == []

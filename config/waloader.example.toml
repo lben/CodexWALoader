@@ -49,6 +49,11 @@ max_dataset_file_mb = 250
 allowed_dataset_extensions = [".csv", ".xlsx", ".xls", ".parquet"]
 default_excel_sheet_name = "Sheet1"
 
+[archives]
+max_archive_mb = 10240
+max_files = 100000
+max_record_rows = 1000000
+
 [dependencies_policy]
 allow_app_dependencies = true
 allow_direct_url_dependencies = false

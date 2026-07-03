@@ -159,6 +159,9 @@ Environment equivalents are `WALOADER_CADDY_ENABLED` and
 | `uploads.max_dataset_file_mb` | `250` | Positive integer MiB limit. | Oversized datasets rejected before storage. |
 | `uploads.allowed_dataset_extensions` | CSV, XLSX, XLS, Parquet | Subset of `.csv`, `.xlsx`, `.xls`, `.parquet`. | Unknown extensions/settings rejected. |
 | `uploads.default_excel_sheet_name` | `Sheet1` | Nonempty default UI value. | Empty rejected. |
+| `archives.max_archive_mb` | `10240` | Positive maximum verified archive payload size in MiB. | Oversized archives are rejected before import. |
+| `archives.max_files` | `100000` | Positive maximum declared regular-file count. | Excess files are rejected during creation or verification. |
+| `archives.max_record_rows` | `1000000` | Positive maximum canonical logical-record count. | Excess selective records are rejected before import. |
 | `dependencies_policy.allow_app_dependencies` | `true` | Allows normal approved-index dependencies. | `false` rejects non-base app dependencies. |
 | `dependencies_policy.allow_direct_url_dependencies` | `false` | Allows or rejects direct URLs. | Disallowed forms fail before uv. |
 | `dependencies_policy.allow_vcs_dependencies` | `false` | Allows or rejects VCS dependencies. | Disallowed forms fail before uv. |

@@ -76,9 +76,13 @@ attempt certificate issuance.
 
 ## Backups, restore planning, and retention
 
-Administrators can create a verified backup, inspect validity/size/generation,
-re-verify checksums and SQLite integrity, and produce a restore plan with
-external prerequisites and replaced items.
+Administrators can create verified full, platform-only, app-definition, or
+app-with-data archives; inspect scope, selected apps, validity, size,
+generation, purpose, and protection; re-verify checksums and SQLite/logical
+integrity; and produce a restore/import plan with external prerequisites,
+conflicts, and replaced items. CLI app selection uses repeatable `--app` or
+`--all-apps`; see `backup-restore.md` for the exact scope table and mapping
+commands.
 
 Applying a restore is intentionally unavailable from the running web process:
 the controller and child apps must be stopped. After reviewing the UI plan,

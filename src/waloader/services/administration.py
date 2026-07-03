@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import sys
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,7 +22,7 @@ from waloader.db import (
     SettingsRepository,
     UserRepository,
 )
-from waloader.domain import Role, UserRecord
+from waloader.domain import ArchiveSelection, Role, UserRecord
 from waloader.platform import PlatformAdapter
 from waloader.runtime import RuntimeCommandService
 from waloader.services.auth import PasswordService
@@ -522,10 +523,24 @@ class AdminOperationsService:
         self.authorization.require_admin(principal)
         return self.backups.list()
 
-    def backup_create(self, principal: Principal) -> BackupInfo:
+    def backup_create(
+        self,
+        principal: Principal,
+        *,
+        selection: ArchiveSelection | None = None,
+    ) -> BackupInfo:
         self.authorization.require_admin(principal)
-        info = self.backups.create()
-        self._audit(principal, "backup.create", target_id=info.name)
+        info = self.backups.create(selection=selection)
+        self._audit(
+            principal,
+            "backup.create",
+            target_id=info.name,
+            details={
+                "scope": info.scope.value,
+                "selected_apps": list(info.selected_apps),
+                "includes_app_data": info.includes_app_data,
+            },
+        )
         return info
 
     def backup_verify(self, principal: Principal, name: str) -> BackupInfo:
@@ -534,10 +549,35 @@ class AdminOperationsService:
         self._audit(principal, "backup.verify", target_id=name)
         return info
 
-    def restore_plan(self, principal: Principal, name: str) -> RestorePlan:
+    def restore_plan(
+        self,
+        principal: Principal,
+        name: str,
+        *,
+        owner_map: Mapping[str, str] | None = None,
+        slug_map: Mapping[str, str] | None = None,
+        name_map: Mapping[str, str] | None = None,
+    ) -> RestorePlan:
         self.authorization.require_admin(principal)
-        plan = self.restores.plan(name)
-        self._audit(principal, "restore.plan", target_id=name)
+        plan = self.restores.plan(
+            name,
+            owner_map=owner_map,
+            slug_map=slug_map,
+            name_map=name_map,
+        )
+        self._audit(
+            principal,
+            "restore.plan",
+            target_id=name,
+            details={
+                "scope": plan.backup.scope.value,
+                "applicable": (
+                    plan.import_plan.applicable
+                    if plan.import_plan is not None
+                    else True
+                ),
+            },
+        )
         return plan
 
     def diagnostics(self, principal: Principal) -> dict[str, object]:
@@ -636,6 +676,7 @@ class AdminOperationsService:
         action: str,
         *,
         target_id: str = "",
+        details: dict[str, object] | None = None,
     ) -> None:
         self.audit.record(
             actor_id=principal.user_id,
@@ -643,6 +684,7 @@ class AdminOperationsService:
             target_type="operator",
             target_id=target_id,
             outcome="success",
+            details=details,
         )
 
 

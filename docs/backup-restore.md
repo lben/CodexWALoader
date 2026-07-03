@@ -5,10 +5,22 @@ The default location is `<data_dir>/backups/<timestamp>-g<generation>`.
 Directories beginning with `.incomplete-` are staging debris and are never
 listed as complete backups.
 
-G002 extends the archive contract with explicit `full`, `platform`, `apps`,
-and `apps-with-data` scopes. Existing format-v1 full backups remain supported.
-Scoped creation/import and protected factory-reset archives are delivered in
-the G002 stages recorded in `PROGRESS.md`.
+Format-v2 archives carry an ID, purpose, scope, selected apps, included and
+excluded categories, applied migrations, external prerequisites, and optional
+protection expiry. Existing format-v1 full backups remain verifiable and
+restorable.
+
+| Scope | Platform/admin state | App definitions | App data |
+| --- | --- | --- | --- |
+| `full` | All | All active and retained apps | Included |
+| `platform` | All | None | None |
+| `apps` | None | Selected apps or all apps | Excluded |
+| `apps-with-data` | None | Selected apps or all apps | Included |
+
+App definitions include immutable versions, bundles, project assets, source,
+manifests, deployment history, and Dataset Concept definitions. App data
+includes dataset versions, app users and observations, evidence attachments,
+app-scoped uploads, and notification history.
 
 ## Backup contents and consistency
 
@@ -16,11 +28,11 @@ Every WALoader database transaction and SDK child-login write participates in
 the portable `<data_dir>/maintenance.lock`. Backup creation holds that lock
 while it:
 
-1. creates SQLite state with `sqlite3.Connection.backup`;
-2. runs `PRAGMA integrity_check`;
+1. creates a consistent full SQLite snapshot or canonical selective logical
+   records without copying excluded database rows;
+2. runs SQLite integrity and logical-record validation;
 3. writes portable nonsecret effective configuration;
-4. copies immutable app bundles, manifests, sources, datasets, user
-   attachments, uploads, and deleted-app archives;
+4. copies only the app artifacts and optional data allowed by the scope;
 5. excludes logs, virtual environments, the uv cache, temporary files, and all
    private-file contents;
 6. hashes and sizes every file, hashes the manifest, verifies the whole staged
@@ -41,6 +53,12 @@ PowerShell:
 
 ```powershell
 uv run waloader backup create --config config/waloader.toml
+uv run waloader backup create --scope platform --as-admin ADMIN `
+  --config config/waloader.toml
+uv run waloader backup create --scope apps --app APP_SLUG --as-admin ADMIN `
+  --config config/waloader.toml
+uv run waloader backup create --scope apps-with-data --all-apps `
+  --as-admin ADMIN --config config/waloader.toml
 uv run waloader backup list --config config/waloader.toml
 uv run waloader backup verify BACKUP_NAME --config config/waloader.toml
 uv run waloader restore plan BACKUP_NAME --config config/waloader.toml
@@ -51,6 +69,12 @@ uv run waloader cleanup run --as-admin ADMIN --config config/waloader.toml
 
 The bash/macOS forms are identical.
 
+`--app` may be repeated. App scopes require either one or more `--app`
+arguments or `--all-apps`. Selective operations require an active
+administrator identity. Creation and verification enforce
+`archives.max_archive_mb`, `archives.max_files`, and
+`archives.max_record_rows`.
+
 ## Restore safety
 
 Restore requires the controller and every recorded child process to be stopped.
@@ -58,6 +82,25 @@ Restore requires the controller and every recorded child process to be stopped.
 supported schema migrations, required free space, and external prerequisites.
 `restore apply` requires explicit confirmation and always creates a verified
 pre-restore safety backup.
+
+A `platform` restore is replacement-only and is rejected when the target still
+contains apps, preventing orphaned ownership. An app archive is merged with new
+database IDs. Its plan rejects owner, slug, name, notification, or duplicate-
+archive conflicts without changing the target. Matching source/target owner
+usernames are mapped automatically; explicit mappings use:
+
+```powershell
+uv run waloader restore plan APP_BACKUP --as-admin ADMIN `
+  --owner-map SOURCE_OWNER=TARGET_OWNER `
+  --slug-map SOURCE_SLUG=TARGET_SLUG `
+  --name-map SOURCE_SLUG="Target App Name" `
+  --config config/waloader.toml
+```
+
+Apply repeats the same mappings and adds `--confirm`. Imported active apps are
+stopped, ports and process identities are cleared, and environments are not
+copied. Retained apps remain retained. Database IDs and attachment paths are
+remapped while hashes and immutable app artifacts remain unchanged.
 
 State is copied to a staging directory, older schemas are migrated, recorded
 PIDs/controller leases are removed, and observed app state is reset to

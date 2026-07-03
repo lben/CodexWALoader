@@ -265,6 +265,8 @@ def test_backup_restore_and_cleanup_commands(
     created = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
     assert created["name"] == "cli-backup"
     assert created["valid"] is True
+    assert created["scope"] == "full"
+    assert created["format_version"] == 2
     assert main(["backup", "list", *config_args]) == 0
     assert json.loads(capsys.readouterr().out)[0]["name"] == "cli-backup"  # type: ignore[attr-defined]
     assert main(["backup", "verify", "cli-backup", *config_args]) == 0
@@ -273,6 +275,56 @@ def test_backup_restore_and_cleanup_commands(
     assert json.loads(capsys.readouterr().out)["safety_backup_required"] is True  # type: ignore[attr-defined]
     assert main(["restore", "apply", "cli-backup", *config_args]) == 2
     assert "explicit confirmation" in capsys.readouterr().out  # type: ignore[attr-defined]
+    assert (
+        main(
+            [
+                "backup",
+                "create",
+                "--name",
+                "platform-cli",
+                "--scope",
+                "platform",
+                *config_args,
+            ]
+        )
+        == 2
+    )
+    assert "--as-admin" in capsys.readouterr().out  # type: ignore[attr-defined]
+    assert (
+        main(
+            [
+                "backup",
+                "create",
+                "--name",
+                "platform-cli",
+                "--scope",
+                "platform",
+                "--as-admin",
+                "admin",
+                *config_args,
+            ]
+        )
+        == 0
+    )
+    platform = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert platform["scope"] == "platform"
+    assert platform["includes_app_data"] is False
+    assert (
+        main(
+            [
+                "restore",
+                "plan",
+                "platform-cli",
+                "--as-admin",
+                "admin",
+                *config_args,
+            ]
+        )
+        == 0
+    )
+    platform_plan = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert platform_plan["import"]["mode"] == "platform-replace"
+    assert platform_plan["import"]["applicable"] is True
     monkeypatch.setattr(
         "waloader.cli.ControllerRequestService.run_maintenance",
         lambda _self, _principal: {"ran": True, "logs_deleted": 0},

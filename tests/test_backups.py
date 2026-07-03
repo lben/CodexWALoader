@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from dataclasses import replace
@@ -18,6 +19,11 @@ from waloader.services.backups import (
     RestoreService,
     _manifest_hash,
 )
+
+_DATASET_BYTES = b"id\n1\n"
+_DATASET_HASH = hashlib.sha256(_DATASET_BYTES).hexdigest()
+_ATTACHMENT_BYTES = b"evidence"
+_ATTACHMENT_HASH = hashlib.sha256(_ATTACHMENT_BYTES).hexdigest()
 
 
 def representative_state(
@@ -73,10 +79,15 @@ def representative_state(
                 uploaded_by
             ) VALUES (?, 1,
                       'apps/sample/datasets/1/000001/dataset.csv',
-                      'positions.csv', '.csv', NULL, 'data-hash', 7,
+                      'positions.csv', '.csv', NULL, ?, ?,
                       '{"columns":[],"sheet_name":null}', ?)
             """,
-            (concept.lastrowid, owner.id),
+            (
+                concept.lastrowid,
+                _DATASET_HASH,
+                len(_DATASET_BYTES),
+                owner.id,
+            ),
         )
         connection.execute(
             "UPDATE dataset_concepts SET current_version = 1 WHERE id = ?",
@@ -89,9 +100,14 @@ def representative_state(
                 sha256, size_bytes, uploaded_by
             ) VALUES (?, 'evidence.txt',
                       'attachments/apps/sample/users/1/evidence.txt',
-                      'text/plain', 'attachment-hash', 8, ?)
+                      'text/plain', ?, ?, ?)
             """,
-            (app_user.lastrowid, owner.id),
+            (
+                app_user.lastrowid,
+                _ATTACHMENT_HASH,
+                len(_ATTACHMENT_BYTES),
+                owner.id,
+            ),
         )
         connection.execute(
             """
@@ -125,7 +141,7 @@ def representative_state(
         config.paths.apps_dir / "sample" / "datasets" / "1" / "000001" / "dataset.csv"
     )
     dataset.parent.mkdir(parents=True)
-    dataset.write_bytes(b"id\n1\n")
+    dataset.write_bytes(_DATASET_BYTES)
     attachment = (
         config.paths.attachments_dir
         / "apps"
@@ -135,7 +151,7 @@ def representative_state(
         / "evidence.txt"
     )
     attachment.parent.mkdir(parents=True)
-    attachment.write_bytes(b"evidence")
+    attachment.write_bytes(_ATTACHMENT_BYTES)
     (config.paths.uploads_dir / "retained.bin").write_bytes(b"upload")
     (config.paths.logs_dir / "runtime.log").write_text("excluded log\n")
     return database, config, app.id
@@ -220,15 +236,15 @@ def test_recovery_drill_restores_database_files_and_desired_state(
     assert tuple(runtime) == (None, "stopped")
     assert version_hash == "hash"
     assert concept_version == 1
-    assert attachment_hash == "attachment-hash"
+    assert attachment_hash == _ATTACHMENT_HASH
     source = target_config.paths.apps_dir / "sample/versions/000001/source/app.py"
     attachment = (
         target_config.paths.attachments_dir / "apps/sample/users/1/evidence.txt"
     )
     assert source.read_text() == "print('original')\n"
-    assert attachment.read_bytes() == b"evidence"
+    assert attachment.read_bytes() == _ATTACHMENT_BYTES
     dataset = target_config.paths.apps_dir / "sample/datasets/1/000001/dataset.csv"
-    assert dataset.read_bytes() == b"id\n1\n"
+    assert dataset.read_bytes() == _DATASET_BYTES
     assert len([item for item in target_backups.list() if item.valid]) == 2
 
 

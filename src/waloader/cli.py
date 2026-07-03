@@ -12,7 +12,13 @@ from pathlib import Path
 from waloader import __version__
 from waloader.config import ConfigError, load_config
 from waloader.db import Database, DatabaseError, SettingsRepository
-from waloader.domain import Role, UserRecord
+from waloader.domain import (
+    ArchiveImportPlan,
+    ArchiveScope,
+    ArchiveSelection,
+    Role,
+    UserRecord,
+)
 from waloader.paths import PathSafetyError, ensure_owned_directories
 from waloader.platform import current_platform
 from waloader.runtime import (
@@ -198,11 +204,21 @@ def _parser() -> argparse.ArgumentParser:
     backup_commands = backup.add_subparsers(dest="backup_command", required=True)
     create_backup = backup_commands.add_parser("create")
     create_backup.add_argument("--name")
+    create_backup.add_argument(
+        "--scope",
+        choices=tuple(scope.value for scope in ArchiveScope),
+        default=ArchiveScope.FULL.value,
+    )
+    create_backup.add_argument("--app", action="append", default=[])
+    create_backup.add_argument("--all-apps", action="store_true")
+    create_backup.add_argument("--as-admin")
     create_backup.add_argument("--config", type=Path, default=None)
     list_backups = backup_commands.add_parser("list")
+    list_backups.add_argument("--as-admin")
     list_backups.add_argument("--config", type=Path, default=None)
     verify_backup = backup_commands.add_parser("verify")
     verify_backup.add_argument("name")
+    verify_backup.add_argument("--as-admin")
     verify_backup.add_argument("--config", type=Path, default=None)
 
     restore = commands.add_parser("restore", help="Plan or apply a verified restore.")
@@ -210,7 +226,27 @@ def _parser() -> argparse.ArgumentParser:
     for name in ("plan", "verify", "apply"):
         command = restore_commands.add_parser(name)
         command.add_argument("name")
+        command.add_argument("--as-admin")
         command.add_argument("--config", type=Path, default=None)
+        if name != "verify":
+            command.add_argument(
+                "--owner-map",
+                action="append",
+                default=[],
+                metavar="SOURCE=TARGET",
+            )
+            command.add_argument(
+                "--slug-map",
+                action="append",
+                default=[],
+                metavar="SOURCE=TARGET",
+            )
+            command.add_argument(
+                "--name-map",
+                action="append",
+                default=[],
+                metavar="SOURCE_SLUG=TARGET_NAME",
+            )
         if name == "apply":
             command.add_argument("--confirm", action="store_true")
 
@@ -462,35 +498,90 @@ def main(argv: Sequence[str] | None = None) -> int:
                 backups = BackupService(database, config)
                 if args.command == "backup":
                     if args.backup_command == "create":
-                        info = backups.create(name=args.name)
+                        selection = _archive_selection(
+                            args.scope,
+                            args.app,
+                            args.all_apps,
+                        )
+                        if selection.scope is not ArchiveScope.FULL:
+                            if not args.as_admin:
+                                raise AuthorizationError(
+                                    "selective backups require --as-admin"
+                                )
+                            _local_admin(database, args.as_admin)
+                        info = backups.create(
+                            name=args.name,
+                            selection=selection,
+                        )
                         print(json.dumps(_backup_json(info), indent=2, sort_keys=True))
                     elif args.backup_command == "list":
+                        items = backups.list()
+                        if any(item.scope is not ArchiveScope.FULL for item in items):
+                            if not args.as_admin:
+                                raise AuthorizationError(
+                                    "listing selective backups requires --as-admin"
+                                )
+                            _local_admin(database, args.as_admin)
                         print(
                             json.dumps(
-                                [_backup_json(item) for item in backups.list()],
+                                [_backup_json(item) for item in items],
                                 indent=2,
                                 sort_keys=True,
                             )
                         )
                     else:
                         info = backups.verify(args.name)
+                        if info.scope is not ArchiveScope.FULL:
+                            if not args.as_admin:
+                                raise AuthorizationError(
+                                    "selective backup verification requires --as-admin"
+                                )
+                            _local_admin(database, args.as_admin)
                         print(json.dumps(_backup_json(info), indent=2, sort_keys=True))
                     return 0
                 if args.command == "restore":
                     restores = RestoreService(database, config)
                     if args.restore_command == "verify":
+                        info = restores.verify(args.name)
+                        if info.scope is not ArchiveScope.FULL:
+                            if not args.as_admin:
+                                raise AuthorizationError(
+                                    "selective archive verification requires --as-admin"
+                                )
+                            _local_admin(database, args.as_admin)
                         print(
                             json.dumps(
-                                _backup_json(restores.verify(args.name)),
+                                _backup_json(info),
                                 indent=2,
                                 sort_keys=True,
                             )
                         )
                     else:
+                        info = restores.verify(args.name)
+                        if info.scope is not ArchiveScope.FULL:
+                            if not args.as_admin:
+                                raise AuthorizationError(
+                                    "selective restore requires --as-admin"
+                                )
+                            _local_admin(database, args.as_admin)
+                        owner_map = _key_value_map(args.owner_map, "owner map")
+                        slug_map = _key_value_map(args.slug_map, "slug map")
+                        name_map = _key_value_map(args.name_map, "name map")
                         plan = (
-                            restores.apply(args.name, confirmed=args.confirm)
+                            restores.apply(
+                                args.name,
+                                confirmed=args.confirm,
+                                owner_map=owner_map,
+                                slug_map=slug_map,
+                                name_map=name_map,
+                            )
                             if args.restore_command == "apply"
-                            else restores.plan(args.name)
+                            else restores.plan(
+                                args.name,
+                                owner_map=owner_map,
+                                slug_map=slug_map,
+                                name_map=name_map,
+                            )
                         )
                         print(
                             json.dumps(
@@ -504,6 +595,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                                         plan.external_prerequisites
                                     ),
                                     "replaced_items": list(plan.replaced_items),
+                                    "import": (
+                                        _import_plan_json(plan.import_plan)
+                                        if plan.import_plan is not None
+                                        else None
+                                    ),
                                 },
                                 indent=2,
                                 sort_keys=True,
@@ -714,6 +810,68 @@ def _backup_json(info: BackupInfo) -> dict[str, object]:
         "size_bytes": info.size_bytes,
         "valid": info.valid,
         "error": info.error,
+        "archive_id": info.archive_id,
+        "format_version": info.format_version,
+        "purpose": info.purpose.value,
+        "scope": info.scope.value,
+        "selected_apps": list(info.selected_apps),
+        "includes_app_data": info.includes_app_data,
+        "protected_until": info.protected_until,
+    }
+
+
+def _archive_selection(
+    scope: str,
+    app_slugs: Sequence[str],
+    all_apps: bool,
+) -> ArchiveSelection:
+    try:
+        return ArchiveSelection(
+            ArchiveScope(scope),
+            tuple(app_slugs),
+            all_apps=all_apps,
+        )
+    except ValueError as exc:
+        raise BackupError(str(exc)) from exc
+
+
+def _key_value_map(values: Sequence[str], label: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for value in values:
+        source, separator, target = value.partition("=")
+        if (
+            not separator
+            or not source.strip()
+            or not target.strip()
+            or source != source.strip()
+            or target != target.strip()
+        ):
+            raise BackupError(f"{label} must use SOURCE=TARGET")
+        key = source.casefold()
+        if key in {item.casefold() for item in result}:
+            raise BackupError(f"{label} contains a duplicate source")
+        result[source] = target
+    return result
+
+
+def _import_plan_json(plan: ArchiveImportPlan) -> dict[str, object]:
+    return {
+        "archive_id": plan.archive_id,
+        "mode": plan.mode.value,
+        "source_apps": list(plan.source_apps),
+        "required_bytes": plan.required_bytes,
+        "replaced_items": list(plan.replaced_items),
+        "external_prerequisites": list(plan.external_prerequisites),
+        "applicable": plan.applicable,
+        "conflicts": [
+            {
+                "kind": conflict.kind,
+                "source_value": conflict.source_value,
+                "target_value": conflict.target_value,
+                "resolution_required": conflict.resolution_required,
+            }
+            for conflict in plan.conflicts
+        ],
     }
 
 
