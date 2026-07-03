@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
+from filelock import FileLock
 
 from waloader_sdk.context import RuntimeContext
 
@@ -64,16 +65,19 @@ def authenticate_app_user(
     if not _verify(str(row["password_hash"]), password):
         _record_failure(context, user_id, current, window_started)
         return None
-    with _connect(context, writable=True) as connection:
+    with (
+        FileLock(context.database_path.parent / "maintenance.lock"),
+        _connect(context, writable=True) as connection,
+    ):
         cursor = connection.execute(
             """
-            UPDATE app_users
-            SET failed_login_count = 0,
-                failed_login_window_started_at = NULL,
-                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-            WHERE id = ? AND app_id = ? AND active = 1 AND deleted_at IS NULL
-              AND auth_version = ?
-            """,
+                UPDATE app_users
+                SET failed_login_count = 0,
+                    failed_login_window_started_at = NULL,
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE id = ? AND app_id = ? AND active = 1 AND deleted_at IS NULL
+                  AND auth_version = ?
+                """,
             (user_id, context.app_id, int(row["auth_version"])),
         )
         if cursor.rowcount != 1:
@@ -159,18 +163,21 @@ def change_password(current_password: str, new_password: str) -> bool:
     if row is None or not _verify(str(row["password_hash"]), current_password):
         return False
     encoded = _PASSWORDS.hash(new_password)
-    with _connect(context, writable=True) as connection:
+    with (
+        FileLock(context.database_path.parent / "maintenance.lock"),
+        _connect(context, writable=True) as connection,
+    ):
         connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute(
             """
-            UPDATE app_users
-            SET password_hash = ?, auth_version = auth_version + 1,
-                failed_login_count = 0,
-                failed_login_window_started_at = NULL,
-                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-            WHERE id = ? AND app_id = ? AND active = 1 AND deleted_at IS NULL
-              AND auth_version = ?
-            """,
+                UPDATE app_users
+                SET password_hash = ?, auth_version = auth_version + 1,
+                    failed_login_count = 0,
+                    failed_login_window_started_at = NULL,
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE id = ? AND app_id = ? AND active = 1 AND deleted_at IS NULL
+                  AND auth_version = ?
+                """,
             (encoded, user_id, context.app_id, int(row["auth_version"])),
         )
         if cursor.rowcount != 1:
@@ -239,29 +246,32 @@ def _record_failure(
     reset = window_started is None or current - window_started >= timedelta(
         minutes=context.login_window_minutes
     )
-    with _connect(context, writable=True) as connection:
+    with (
+        FileLock(context.database_path.parent / "maintenance.lock"),
+        _connect(context, writable=True) as connection,
+    ):
         connection.execute("BEGIN IMMEDIATE")
         if reset:
             connection.execute(
                 """
-                UPDATE app_users
-                SET failed_login_count = 1,
-                    failed_login_window_started_at = ?,
-                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                WHERE id = ? AND app_id = ? AND active = 1
-                  AND deleted_at IS NULL
-                """,
+                    UPDATE app_users
+                    SET failed_login_count = 1,
+                        failed_login_window_started_at = ?,
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE id = ? AND app_id = ? AND active = 1
+                      AND deleted_at IS NULL
+                    """,
                 (_time(current), user_id, context.app_id),
             )
         else:
             connection.execute(
                 """
-                UPDATE app_users
-                SET failed_login_count = failed_login_count + 1,
-                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                WHERE id = ? AND app_id = ? AND active = 1
-                  AND deleted_at IS NULL
-                """,
+                    UPDATE app_users
+                    SET failed_login_count = failed_login_count + 1,
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE id = ? AND app_id = ? AND active = 1
+                      AND deleted_at IS NULL
+                    """,
                 (user_id, context.app_id),
             )
         _touch_state(connection)

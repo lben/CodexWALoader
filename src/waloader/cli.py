@@ -20,7 +20,19 @@ from waloader.services import (
     AuthenticationService,
     PasswordPolicyError,
 )
+from waloader.services.backups import (
+    BackupError,
+    BackupInfo,
+    BackupService,
+    RestoreService,
+)
 from waloader.services.caddy import CaddyError, CaddyService
+from waloader.services.maintenance import (
+    AppLifecycleService,
+    MaintenanceError,
+    MaintenanceService,
+)
+from waloader.services.ports import PortAllocator
 from waloader.services.processes import ProcessManager, ProcessManagerError
 from waloader.services.uv import UvError, UvService
 
@@ -105,6 +117,31 @@ def _parser() -> argparse.ArgumentParser:
     for name in ("status", "run-once"):
         command = controller_commands.add_parser(name)
         command.add_argument("--config", type=Path, default=None)
+
+    backup = commands.add_parser("backup", help="Create and verify state backups.")
+    backup_commands = backup.add_subparsers(dest="backup_command", required=True)
+    create_backup = backup_commands.add_parser("create")
+    create_backup.add_argument("--name")
+    create_backup.add_argument("--config", type=Path, default=None)
+    list_backups = backup_commands.add_parser("list")
+    list_backups.add_argument("--config", type=Path, default=None)
+    verify_backup = backup_commands.add_parser("verify")
+    verify_backup.add_argument("name")
+    verify_backup.add_argument("--config", type=Path, default=None)
+
+    restore = commands.add_parser("restore", help="Plan or apply a verified restore.")
+    restore_commands = restore.add_subparsers(dest="restore_command", required=True)
+    for name in ("plan", "verify", "apply"):
+        command = restore_commands.add_parser(name)
+        command.add_argument("name")
+        command.add_argument("--config", type=Path, default=None)
+        if name == "apply":
+            command.add_argument("--confirm", action="store_true")
+
+    cleanup = commands.add_parser("cleanup", help="Run retention maintenance.")
+    cleanup_commands = cleanup.add_subparsers(dest="cleanup_command", required=True)
+    cleanup_run = cleanup_commands.add_parser("run")
+    cleanup_run.add_argument("--config", type=Path, default=None)
     return parser
 
 
@@ -161,12 +198,103 @@ def main(argv: Sequence[str] | None = None) -> int:
             uv_result = UvService(config, current_platform()).preflight()
             print(uv_result.stdout or "uv preflight passed.")
             return 0
-        if args.command in {"app", "caddy", "controller"}:
+        if args.command in {
+            "app",
+            "backup",
+            "caddy",
+            "cleanup",
+            "controller",
+            "restore",
+        }:
             ensure_owned_directories(config.paths)
             database = Database(config.paths.database_path)
             database.migrate()
             platform = current_platform()
             processes = ProcessManager(database, platform)
+            if args.command in {"backup", "restore", "cleanup"}:
+                backups = BackupService(database, config)
+                if args.command == "backup":
+                    if args.backup_command == "create":
+                        info = backups.create(name=args.name)
+                        print(json.dumps(_backup_json(info), indent=2, sort_keys=True))
+                    elif args.backup_command == "list":
+                        print(
+                            json.dumps(
+                                [_backup_json(item) for item in backups.list()],
+                                indent=2,
+                                sort_keys=True,
+                            )
+                        )
+                    else:
+                        info = backups.verify(args.name)
+                        print(json.dumps(_backup_json(info), indent=2, sort_keys=True))
+                    return 0
+                if args.command == "restore":
+                    restores = RestoreService(database, config)
+                    if args.restore_command == "verify":
+                        print(
+                            json.dumps(
+                                _backup_json(restores.verify(args.name)),
+                                indent=2,
+                                sort_keys=True,
+                            )
+                        )
+                    else:
+                        plan = (
+                            restores.apply(args.name, confirmed=args.confirm)
+                            if args.restore_command == "apply"
+                            else restores.plan(args.name)
+                        )
+                        print(
+                            json.dumps(
+                                {
+                                    "backup": _backup_json(plan.backup),
+                                    "target_data_dir": str(plan.target_data_dir),
+                                    "safety_backup_required": (
+                                        plan.safety_backup_required
+                                    ),
+                                    "external_prerequisites": list(
+                                        plan.external_prerequisites
+                                    ),
+                                    "replaced_items": list(plan.replaced_items),
+                                },
+                                indent=2,
+                                sort_keys=True,
+                            )
+                        )
+                    return 0
+                ports = PortAllocator(database, config.ports, platform)
+                lifecycle = AppLifecycleService(
+                    database,
+                    config,
+                    processes,
+                    ports,
+                )
+                result = MaintenanceService(
+                    database,
+                    config,
+                    backups,
+                    lifecycle,
+                ).run_due(force=True)
+                print(
+                    json.dumps(
+                        {
+                            "backup_created": (
+                                result.backup_created if result is not None else None
+                            ),
+                            "backups_deleted": (
+                                list(result.backups_deleted) if result else []
+                            ),
+                            "apps_hard_deleted": (
+                                list(result.apps_hard_deleted) if result else []
+                            ),
+                            "logs_deleted": result.logs_deleted if result else 0,
+                        },
+                        indent=2,
+                        sort_keys=True,
+                    )
+                )
+                return 0
             if args.command == "app":
                 if args.app_command == "list":
                     with database.connect() as connection:
@@ -253,7 +381,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                     json.dumps(dict(lease) if lease else {"running": False}, indent=2)
                 )
                 return 0
-            runtime_controller = Controller(database, config, processes)
+            controller_backups = BackupService(database, config)
+            controller_lifecycle = AppLifecycleService(
+                database,
+                config,
+                processes,
+                PortAllocator(database, config.ports, platform),
+            )
+            runtime_controller = Controller(
+                database,
+                config,
+                processes,
+                maintenance=MaintenanceService(
+                    database,
+                    config,
+                    controller_backups,
+                    controller_lifecycle,
+                ),
+            )
             runtime_controller.start()
             try:
                 reconciliation = runtime_controller.run_once()
@@ -270,11 +415,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     except (
         AuthenticationError,
+        BackupError,
         CaddyError,
         ControllerAlreadyRunning,
         DatabaseError,
         PasswordPolicyError,
         PathSafetyError,
+        MaintenanceError,
         ProcessManagerError,
         UvError,
     ) as exc:
@@ -286,3 +433,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         print(json.dumps(config.safe_dict(), indent=2, sort_keys=True))
     return 0
+
+
+def _backup_json(info: BackupInfo) -> dict[str, object]:
+    return {
+        "name": info.name,
+        "path": str(info.path),
+        "created_at": info.created_at,
+        "state_generation": info.state_generation,
+        "size_bytes": info.size_bytes,
+        "valid": info.valid,
+        "error": info.error,
+    }

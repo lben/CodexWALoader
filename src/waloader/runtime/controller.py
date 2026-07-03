@@ -13,6 +13,7 @@ from waloader.config import AppConfig
 from waloader.db import Database
 from waloader.domain import RuntimeState
 from waloader.platform import InstanceLock, LockUnavailable
+from waloader.services.maintenance import MaintenanceService
 from waloader.services.notifications import CrashNotificationService
 from waloader.services.processes import ProcessManager
 
@@ -130,6 +131,7 @@ class Controller:
         handlers: dict[str, Callable[[RuntimeCommand], dict[str, object]]]
         | None = None,
         notifications: CrashNotificationService | None = None,
+        maintenance: MaintenanceService | None = None,
     ) -> None:
         self.database = database
         self.config = config
@@ -139,6 +141,7 @@ class Controller:
         self.lock = InstanceLock(config.paths.data_dir / "controller.lock")
         self.handlers = handlers or {}
         self.notifications = notifications
+        self.maintenance = maintenance
         self._started = False
 
     def start(self) -> None:
@@ -210,6 +213,8 @@ class Controller:
                     )
                 else:
                     self.commands.complete(command.id, success=True, result=result)
+        if self.maintenance is not None:
+            self.maintenance.run_due()
         return reconciliation
 
     def _runtime_states(self) -> dict[int, RuntimeState]:

@@ -174,3 +174,29 @@ def test_runtime_and_caddy_inspection_commands(
     assert "Caddyfile" in capsys.readouterr().out  # type: ignore[attr-defined]
     assert main(["caddy", "status", *config_args]) == 0
     assert json.loads(capsys.readouterr().out)["running"] is False  # type: ignore[attr-defined]
+
+
+def test_backup_restore_and_cleanup_commands(tmp_path: Path, capsys: object) -> None:
+    data = tmp_path / "state"
+    config = tmp_path / "waloader.toml"
+    config.write_text(
+        f'[paths]\ndata_dir = "{data.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    database = Database(data / "waloader.db")
+    database.migrate()
+    config_args = ["--config", str(config)]
+    assert main(["backup", "create", "--name", "cli-backup", *config_args]) == 0
+    created = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert created["name"] == "cli-backup"
+    assert created["valid"] is True
+    assert main(["backup", "list", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["name"] == "cli-backup"  # type: ignore[attr-defined]
+    assert main(["backup", "verify", "cli-backup", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out)["valid"] is True  # type: ignore[attr-defined]
+    assert main(["restore", "plan", "cli-backup", *config_args]) == 0
+    assert json.loads(capsys.readouterr().out)["safety_backup_required"] is True  # type: ignore[attr-defined]
+    assert main(["restore", "apply", "cli-backup", *config_args]) == 2
+    assert "explicit confirmation" in capsys.readouterr().out  # type: ignore[attr-defined]
+    assert main(["cleanup", "run", *config_args]) == 0
+    assert "logs_deleted" in json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]

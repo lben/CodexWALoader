@@ -131,3 +131,27 @@ def test_handler_failure_is_recorded(tmp_path: Path) -> None:
         ).fetchone()
     assert row["status"] == "failed"
     assert "handler failed" in row["result_json"]
+
+
+def test_controller_invokes_due_maintenance(tmp_path: Path) -> None:
+    database, config, processes = _controller(tmp_path)
+
+    class RecordingMaintenance:
+        calls = 0
+
+        def run_due(self) -> None:
+            self.calls += 1
+
+    maintenance = RecordingMaintenance()
+    controller = Controller(
+        database,
+        config,  # type: ignore[arg-type]
+        processes,
+        maintenance=maintenance,  # type: ignore[arg-type]
+    )
+    controller.start()
+    try:
+        controller.run_once()
+    finally:
+        controller.close()
+    assert maintenance.calls == 1

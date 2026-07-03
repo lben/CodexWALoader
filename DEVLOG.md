@@ -230,3 +230,37 @@ This file is append-only. New entries are added at the end.
   remain pending for available infrastructure.
 - Next action: implement Stage 8 backup/restore, retention, soft/hard app
   deletion, maintenance locking/scheduling, CLI, and full recovery drill.
+
+## 2026-07-03 — Stage 8: backup, restore, retention, and maintenance
+
+- Summary: Implemented cross-process maintenance locking for all platform and
+  SDK mutations; SQLite online backup with integrity checks; portable,
+  per-file and manifest checksummed state backups; changed-generation daily
+  creation; verified-only retention; compatibility/free-space/stop
+  preflight; mandatory safety backup; staged restore with migration, PID
+  invalidation, multi-item rollback, and post-switch integrity. Added
+  soft-delete archive/restore, idempotent explicit and due hard deletion,
+  independent log retention, scheduled controller maintenance, and full CLI.
+- Files changed: database and SDK locking; derived deleted-app path; backup,
+  restore, lifecycle, and maintenance services; controller scheduling; CLI;
+  backup/recovery/configuration/README docs; tests; progress and log.
+- Tests added: backup contents/exclusions/private references/checksums,
+  corruption/incomplete/symlink/name/schema rejection, state generation and
+  newest retention, controller/process restore preconditions, recovery into a
+  different data root, desired/observed state and data/hash verification,
+  injected mid-switch rollback, soft-delete/restore/hard-delete/port release,
+  log cleanup, idempotent/failing scheduled maintenance, mutation-lock
+  concurrency, controller scheduling, and backup/restore/cleanup CLI.
+- Validation:
+  - `ruff format --check .` and `ruff check .` passed.
+  - `mypy src sdk/src` passed in strict mode.
+  - Safe suite passed: 156 tests, 1 integration skip, 1 previously green socket
+    test deselected, 85.12% coverage.
+  - Focused recovery/retention/CLI/controller suite passed all 23 tests.
+  - `uv lock --check` passed with the repository-local uv cache.
+- Known issues: no Stage 8 severity-1/2 defect is known. The previously recorded
+  standalone SDK artifact rebuild and native Windows/Red Hat release checks
+  remain pending for available infrastructure.
+- Next action: implement Stage 9 Streamlit platform login/password,
+  owner dashboard, create/deploy/retry, app lifecycle/configuration, datasets,
+  app users, versions/status/logs, and application tests.

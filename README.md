@@ -81,9 +81,10 @@ waloader app reconcile
 waloader controller status
 waloader controller run-once
 waloader caddy generate|validate|start|status|reload|stop
+waloader backup create|list|verify
+waloader restore plan|verify|apply
+waloader cleanup run
 ```
-
-Additional operator commands are added in later implementation stages.
 
 ## Trust, HTTP, and production
 

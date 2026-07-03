@@ -146,6 +146,10 @@ class PathsConfig:
     def attachments_dir(self) -> Path:
         return self.data_dir / "attachments"
 
+    @property
+    def deleted_apps_dir(self) -> Path:
+        return self.data_dir / "deleted-apps"
+
     def directories(self) -> tuple[Path, ...]:
         """Return directories WALoader owns and may create."""
         return (
@@ -159,6 +163,7 @@ class PathsConfig:
             self.caddy_config_path.parent,
             self.caddy_logs_dir,
             self.attachments_dir,
+            self.deleted_apps_dir,
         )
 
 
@@ -306,6 +311,7 @@ class AppConfig:
             "caddy_config_path": str(self.paths.caddy_config_path),
             "caddy_logs_dir": str(self.paths.caddy_logs_dir),
             "attachments_dir": str(self.paths.attachments_dir),
+            "deleted_apps_dir": str(self.paths.deleted_apps_dir),
         }
         value["uv"]["cache_dir"] = str(self.uv.cache_dir)
         return value

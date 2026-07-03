@@ -60,6 +60,7 @@ uv_cache_dir       = <data_dir>/uv-cache
 caddy_config_path  = <data_dir>/caddy/Caddyfile
 caddy_logs_dir     = <data_dir>/logs/caddy
 attachments_dir    = <data_dir>/attachments
+deleted_apps_dir   = <data_dir>/deleted-apps
 ```
 
 WALoader rejects symlinked owned-directory components. Paths containing spaces

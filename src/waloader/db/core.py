@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 
+from filelock import FileLock
+
 
 class DatabaseError(RuntimeError):
     """Raised for migration and persistence contract failures."""
@@ -26,6 +28,7 @@ class Database:
     def __init__(self, path: Path, *, busy_timeout_ms: int = 5000) -> None:
         self.path = path
         self.busy_timeout_ms = busy_timeout_ms
+        self._maintenance_lock = FileLock(path.parent / "maintenance.lock")
 
     def connect(self) -> sqlite3.Connection:
         """Open one configured SQLite connection."""
@@ -45,16 +48,24 @@ class Database:
     @contextmanager
     def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         """Commit a unit of work or roll it back on any exception."""
-        connection = self.connect()
-        try:
-            connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
-            yield connection
-            connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
+        with self.maintenance():
+            connection = self.connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
+                yield connection
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
+
+    @contextmanager
+    def maintenance(self) -> Iterator[None]:
+        """Block WALoader state mutations across processes for maintenance."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._maintenance_lock:
+            yield
 
     @staticmethod
     def _migration_scripts() -> tuple[tuple[str, str], ...]:
@@ -64,6 +75,11 @@ class Database:
             if item.name.endswith(".sql"):
                 scripts.append((item.name, item.read_text(encoding="utf-8")))
         return tuple(sorted(scripts))
+
+    @classmethod
+    def available_migrations(cls) -> tuple[str, ...]:
+        """Return migrations supported by this WALoader build."""
+        return tuple(name for name, _script in cls._migration_scripts())
 
     def migration_status(self) -> MigrationStatus:
         """Return applied and pending migration filenames."""
@@ -92,14 +108,14 @@ class Database:
     def migrate(self) -> MigrationStatus:
         """Apply every pending migration exactly once."""
         scripts = self._migration_scripts()
-        with self.connect() as connection:
+        with self.maintenance(), self.connect() as connection:
             connection.execute(
                 """
-                CREATE TABLE IF NOT EXISTS schema_migrations (
-                    name TEXT PRIMARY KEY,
-                    applied_at TEXT NOT NULL
-                )
-                """
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        name TEXT PRIMARY KEY,
+                        applied_at TEXT NOT NULL
+                    )
+                    """
             )
             applied = {
                 row["name"]
