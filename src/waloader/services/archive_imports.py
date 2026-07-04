@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import uuid
@@ -32,6 +33,16 @@ class AppTarget:
     target_slug: str
     target_name: str
     deleted: bool
+
+
+PrepareImportedApp = Callable[
+    [
+        AppTarget,
+        Path,
+        Mapping[str, list[dict[str, object]]],
+    ],
+    Mapping[int, Mapping[str, object]],
+]
 
 
 class SelectiveArchiveImporter:
@@ -67,6 +78,26 @@ class SelectiveArchiveImporter:
                 ),
             )
         return ()
+
+    def record_completed_import(
+        self,
+        *,
+        archive_id: str,
+        archive_name: str,
+        manifest_sha256: str,
+        scope: ArchiveScope,
+        requested_by: int | None = None,
+    ) -> None:
+        with self.database.transaction(immediate=True) as connection:
+            self._record_import(
+                connection,
+                archive_id=archive_id,
+                archive_name=archive_name,
+                manifest_sha256=manifest_sha256,
+                scope=scope,
+                requested_by=requested_by,
+            )
+            Database.touch_state(connection)
 
     def app_targets(
         self,
@@ -416,6 +447,8 @@ class SelectiveArchiveImporter:
         slug_map: Mapping[str, str] | None = None,
         name_map: Mapping[str, str] | None = None,
         after_switch: Callable[[str], None] | None = None,
+        reserve_port: Callable[[sqlite3.Connection, int], int] | None = None,
+        prepare_app: PrepareImportedApp | None = None,
     ) -> tuple[str, ...]:
         targets, conflicts = self.app_targets(
             records,
@@ -549,16 +582,22 @@ class SelectiveArchiveImporter:
                             current_version_id = version_ids[
                                 _positive_int(source_version["id"], "version id")
                             ]
+                    allocated_port = (
+                        reserve_port(connection, target_app_id)
+                        if reserve_port is not None and not target.deleted
+                        else None
+                    )
                     connection.execute(
                         """
                         INSERT INTO runtime_processes(
                             app_id, version_id, pid, create_time, executable,
                             command_fingerprint, port, observed_state
-                        ) VALUES (?, ?, NULL, NULL, '', '', NULL, ?)
+                        ) VALUES (?, ?, NULL, NULL, '', '', ?, ?)
                         """,
                         (
                             target_app_id,
                             current_version_id,
+                            allocated_port,
                             "deleted" if target.deleted else "stopped",
                         ),
                     )
@@ -570,6 +609,29 @@ class SelectiveArchiveImporter:
                         else self.config.paths.apps_dir / target.target_slug
                     )
                     self._publish(app_stage, app_destination, moved, after_switch)
+                    if prepare_app is not None and not target.deleted:
+                        prepared = prepare_app(target, app_destination, block)
+                        for source_version_id, metadata in prepared.items():
+                            target_version_id = version_ids.get(source_version_id)
+                            if target_version_id is None:
+                                raise ArchiveImportError(
+                                    "prepared archive version is unknown"
+                                )
+                            connection.execute(
+                                """
+                                UPDATE app_versions
+                                SET status = 'ready', environment_json = ?
+                                WHERE id = ?
+                                """,
+                                (
+                                    json.dumps(
+                                        metadata,
+                                        separators=(",", ":"),
+                                        sort_keys=True,
+                                    ),
+                                    target_version_id,
+                                ),
+                            )
                     attachment_stage = (
                         stage / "attachments" / "apps" / target.target_slug
                     )
@@ -688,7 +750,7 @@ class SelectiveArchiveImporter:
                 (
                     target_app_id,
                     row["version_number"],
-                    row["status"],
+                    "preparation_required",
                     row["bundle_sha256"],
                     row["manifest_json"],
                     row["sdk_version"],

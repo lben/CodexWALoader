@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ from waloader.services.backups import (
     BACKUP_FORMAT_VERSION,
     BackupError,
     BackupService,
+    _manifest_hash,
 )
 
 
@@ -146,3 +149,36 @@ def test_v2_manifest_metadata_contract_is_strict(tmp_path: Path) -> None:
     for manifest, message in cases:
         with pytest.raises(BackupError, match=message):
             backups._verified_metadata(manifest, BACKUP_FORMAT_VERSION)
+
+
+def test_full_archive_rejects_unsafe_structured_database_paths(
+    tmp_path: Path,
+) -> None:
+    database, config, _app_id = representative_state(tmp_path)
+    backups = BackupService(database, config)
+    archive = backups.create(name="unsafe-full-record")
+    snapshot_path = archive.path / "state/waloader.db"
+    snapshot = sqlite3.connect(snapshot_path)
+    try:
+        snapshot.execute("UPDATE app_versions SET source_relative_path = '../outside'")
+        snapshot.commit()
+    finally:
+        snapshot.close()
+    manifest_path = archive.path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload = snapshot_path.read_bytes()
+    manifest["files"]["state/waloader.db"] = {
+        "size_bytes": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+    }
+    manifest["size_bytes"] = sum(
+        item["size_bytes"] for item in manifest["files"].values()
+    )
+    manifest["manifest_sha256"] = _manifest_hash(manifest)
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(BackupError, match="unsafe backup version source"):
+        backups.verify(archive.name)

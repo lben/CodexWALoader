@@ -92,6 +92,8 @@ waloader controller run-once
 waloader caddy generate|validate|start|status|reload|stop
 waloader backup create|list|verify [--scope full|platform|apps|apps-with-data]
 waloader restore plan|verify|apply [--owner-map/--slug-map/--name-map]
+waloader migration installation export|verify|plan|import
+waloader migration app export|verify|plan|import [--include-data]
 waloader cleanup run --as-admin ADMIN
 waloader startup generate [--target current|all|systemd|windows|launchd]
 ```
@@ -115,7 +117,7 @@ Administrators should also read
   [troubleshooting](docs/troubleshooting.md)
 - [Dataset Concepts](docs/dataset-concepts-contract.md),
   [user management](docs/user-management.md), and [SDK](docs/sdk.md)
-- [Backup/recovery](docs/backup-restore.md),
+- [Backup/recovery and portable migration](docs/backup-restore.md),
   [Caddy/TLS](docs/caddy-reverse-proxy.md), and
   [release/native-host checks](docs/release-checklist.md)
 

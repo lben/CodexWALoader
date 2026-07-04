@@ -41,6 +41,20 @@ healthy, state becomes `rollback_failed`; WALoader never reports success.
 Caddy validation/reload failure is also a deployment failure. It cannot promote
 a version or silently expose a route that weakens authentication.
 
+## Imported versions
+
+Portable archives deliberately omit virtual environments and source-host
+ports. Migration import reserves target ports through the same allocator used
+by deployment. With `migration ... import --prepare`, WALoader reconstructs
+the current environment, installs the packaged SDK, and runs child tests before
+committing the import. A preparation failure rolls back the imported files,
+IDs, relationships, and reservation.
+
+Without `--prepare`, versions are marked `preparation_required` and remain
+stopped. They must be redeployed before resume; WALoader never falls back to a
+source-host environment or `PYTHONPATH`. Private uv/index/certificate
+configuration is an external target prerequisite and is not copied.
+
 ## Diagnostics
 
 Deployment records distinguish preparation, deployment, and rollback outcomes.

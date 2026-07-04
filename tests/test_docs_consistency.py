@@ -67,6 +67,7 @@ def test_cli_exposes_required_operator_commands() -> None:
         "controller",
         "backup",
         "restore",
+        "migration",
         "cleanup",
         "startup",
     ):
@@ -89,3 +90,12 @@ def test_cli_exposes_required_operator_commands() -> None:
         "reconcile",
     ):
         assert command in app_help
+
+    migration_parser = next(
+        action
+        for action in parser._actions
+        if getattr(action, "dest", None) == "command"
+    ).choices["migration"]
+    migration_help = migration_parser.format_help()
+    assert "installation" in migration_help
+    assert "app" in migration_help

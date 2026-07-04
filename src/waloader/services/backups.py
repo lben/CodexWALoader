@@ -34,6 +34,7 @@ from waloader.paths import (
 )
 from waloader.services.archive_imports import (
     ArchiveImportError,
+    PrepareImportedApp,
     SelectiveArchiveImporter,
 )
 from waloader.services.archive_records import (
@@ -43,6 +44,7 @@ from waloader.services.archive_records import (
     record_block,
     write_records,
 )
+from waloader.services.ports import PortAllocator
 from waloader.services.slugs import SlugError, generate_slug
 
 LEGACY_BACKUP_FORMAT_VERSION = 1
@@ -316,6 +318,11 @@ class BackupService:
             database_path = path / "state" / "waloader.db"
             if _integrity(database_path) != "ok":
                 raise BackupError("backup database integrity check failed")
+            self._verify_full_payload(
+                path,
+                database_path,
+                selected_apps=cast(tuple[str, ...], metadata["selected_apps"]),
+            )
         else:
             records_path = path / "state" / "records.json"
             try:
@@ -467,6 +474,128 @@ class BackupService:
                 path / "state" / Path(*attachment_path.parts),
                 row,
             )
+
+    def _verify_full_payload(
+        self,
+        archive_path: Path,
+        database_path: Path,
+        *,
+        selected_apps: tuple[str, ...],
+    ) -> None:
+        uri = f"{database_path.resolve(strict=False).as_uri()}?mode=ro&immutable=1"
+        connection = sqlite3.connect(uri, uri=True)
+        connection.row_factory = sqlite3.Row
+        try:
+            apps = {
+                int(row["id"]): (str(row["slug"]), row["deleted_at"] is not None)
+                for row in connection.execute("SELECT id, slug, deleted_at FROM apps")
+            }
+            if selected_apps and {
+                slug.casefold() for slug, _deleted in apps.values()
+            } != {slug.casefold() for slug in selected_apps}:
+                raise BackupError(
+                    "full backup selected-app manifest does not match its database"
+                )
+            for row in connection.execute(
+                """
+                SELECT av.source_relative_path, av.app_id
+                FROM app_versions AS av
+                """
+            ):
+                app_id = _integer(row["app_id"], "version app id")
+                if app_id not in apps:
+                    raise BackupError("backup version references an unknown app")
+                slug, deleted = apps[app_id]
+                relative = _archive_record_path(
+                    row["source_relative_path"],
+                    "version source",
+                )
+                if relative.parts[:2] != ("apps", slug):
+                    raise BackupError("backup version path does not match its app")
+                source = _full_app_path(
+                    archive_path,
+                    relative,
+                    app_id=app_id,
+                    slug=slug,
+                    deleted=deleted,
+                )
+                if not source.is_dir() or source.is_symlink():
+                    raise BackupError("backup version source directory is missing")
+            concepts = {
+                int(row["id"]): int(row["app_id"])
+                for row in connection.execute("SELECT id, app_id FROM dataset_concepts")
+            }
+            for row in connection.execute(
+                """
+                SELECT concept_id, relative_path, sha256, size_bytes
+                FROM dataset_versions
+                """
+            ):
+                concept_id = _integer(row["concept_id"], "dataset concept id")
+                dataset_app_id = concepts.get(concept_id)
+                if dataset_app_id is None or dataset_app_id not in apps:
+                    raise BackupError("backup dataset references an unknown app")
+                slug, deleted = apps[dataset_app_id]
+                relative = _archive_record_path(
+                    row["relative_path"],
+                    "dataset path",
+                )
+                if relative.parts[:2] != ("apps", slug):
+                    raise BackupError("backup dataset path does not match its app")
+                self._verify_record_file(
+                    _full_app_path(
+                        archive_path,
+                        relative,
+                        app_id=dataset_app_id,
+                        slug=slug,
+                        deleted=deleted,
+                    ),
+                    dict(row),
+                )
+            app_users = {
+                int(row["id"]): int(row["app_id"])
+                for row in connection.execute("SELECT id, app_id FROM app_users")
+            }
+            for row in connection.execute(
+                """
+                SELECT app_user_id, relative_path, sha256, size_bytes
+                FROM user_attachments
+                """
+            ):
+                user_id = _integer(row["app_user_id"], "attachment app-user id")
+                attachment_app_id = app_users.get(user_id)
+                if attachment_app_id is None or attachment_app_id not in apps:
+                    raise BackupError("backup attachment references an unknown app")
+                slug, _deleted = apps[attachment_app_id]
+                relative = _archive_record_path(
+                    row["relative_path"],
+                    "attachment path",
+                )
+                if relative.parts[:5] != (
+                    "attachments",
+                    "apps",
+                    slug,
+                    "users",
+                    str(user_id),
+                ):
+                    raise BackupError(
+                        "backup attachment path does not match its app user"
+                    )
+                self._verify_record_file(
+                    archive_path / "state" / Path(*relative.parts),
+                    dict(row),
+                )
+            for row in connection.execute("SELECT relative_path FROM backups"):
+                relative = _archive_record_path(
+                    row["relative_path"],
+                    "recorded backup path",
+                )
+                if not relative.parts or relative.parts[0] != "backups":
+                    raise BackupError("recorded backup path is outside backups")
+        except sqlite3.Error as exc:
+            raise BackupError(f"backup database records are invalid: {exc}") from exc
+        finally:
+            connection.close()
 
     @staticmethod
     def _verify_record_file(
@@ -984,6 +1113,9 @@ class RestoreService:
         owner_map: Mapping[str, str] | None = None,
         slug_map: Mapping[str, str] | None = None,
         name_map: Mapping[str, str] | None = None,
+        port_allocator: PortAllocator | None = None,
+        prepare_app: PrepareImportedApp | None = None,
+        prepare_full: Callable[[], None] | None = None,
     ) -> RestorePlan:
         if not confirmed:
             raise BackupError("restore apply requires explicit confirmation")
@@ -1046,13 +1178,29 @@ class RestoreService:
                     slug_map=slug_map,
                     name_map=name_map,
                     after_switch=self.after_switch,
+                    reserve_port=(
+                        port_allocator.reserve_in_transaction
+                        if port_allocator is not None
+                        else None
+                    ),
+                    prepare_app=prepare_app,
                 )
             except (ArchiveImportError, ArchiveRecordError) as exc:
                 raise BackupError(str(exc)) from exc
             return plan
-        return self._apply_full(plan)
+        return self._apply_full(
+            plan,
+            port_allocator=port_allocator,
+            prepare_full=prepare_full,
+        )
 
-    def _apply_full(self, plan: RestorePlan) -> RestorePlan:
+    def _apply_full(
+        self,
+        plan: RestorePlan,
+        *,
+        port_allocator: PortAllocator | None = None,
+        prepare_full: Callable[[], None] | None = None,
+    ) -> RestorePlan:
         stage = self.config.paths.tmp_dir / f"restore-{uuid.uuid4().hex}"
         rollback = self.config.paths.tmp_dir / f"restore-rollback-{uuid.uuid4().hex}"
         stage.mkdir(parents=True)
@@ -1066,6 +1214,7 @@ class RestoreService:
             self._prepare_database(stage / "waloader.db")
             with self.database.maintenance():
                 self._require_stopped()
+                self._checkpoint_current_database()
                 for item in ("waloader.db", *_STATE_DIRECTORIES):
                     target = self.config.paths.data_dir / item
                     old = rollback / item
@@ -1088,6 +1237,33 @@ class RestoreService:
                     )
                 if _integrity(self.config.paths.database_path) != "ok":
                     raise BackupError("restored database integrity check failed")
+                if port_allocator is not None:
+                    with self.database.connect() as connection:
+                        app_ids = tuple(
+                            int(row["id"])
+                            for row in connection.execute(
+                                """
+                                SELECT id FROM apps
+                                WHERE deleted_at IS NULL
+                                ORDER BY id
+                                """
+                            )
+                        )
+                    for app_id in app_ids:
+                        port_allocator.reserve(app_id)
+                if prepare_full is not None:
+                    prepare_full()
+                if (
+                    plan.backup.archive_id
+                    and plan.backup.purpose is ArchivePurpose.MIGRATION
+                    and plan.import_plan is not None
+                ):
+                    self.selective.record_completed_import(
+                        archive_id=plan.backup.archive_id,
+                        archive_name=plan.backup.name,
+                        manifest_sha256=plan.import_plan.manifest_sha256,
+                        scope=ArchiveScope.FULL,
+                    )
         except BaseException:
             self._rollback_switch(switched, rollback, stage)
             raise
@@ -1165,6 +1341,15 @@ class RestoreService:
                 WHERE deleted_at IS NULL
                 """
             )
+            connection.execute(
+                """
+                UPDATE app_versions
+                SET status = 'preparation_required', environment_json = '{}'
+                WHERE app_id IN (
+                    SELECT id FROM apps WHERE deleted_at IS NULL
+                )
+                """
+            )
             connection.execute("UPDATE apps SET allocated_port = NULL")
             connection.execute("DELETE FROM port_reservations")
             connection.execute("DELETE FROM sessions")
@@ -1203,12 +1388,23 @@ class RestoreService:
         for item in reversed(switched):
             target = self.config.paths.data_dir / item
             failed = stage / f"failed-{item}"
+            if item == "waloader.db":
+                for suffix in ("-wal", "-shm"):
+                    Path(f"{target}{suffix}").unlink(missing_ok=True)
             if target.exists():
                 failed.parent.mkdir(parents=True, exist_ok=True)
                 target.replace(failed)
             old = rollback / item
             if old.exists():
                 old.replace(target)
+
+    def _checkpoint_current_database(self) -> None:
+        with self.database.connect() as connection:
+            row = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if row is None or int(row[0]) != 0:
+                raise BackupError("current database WAL checkpoint failed")
+        for suffix in ("-wal", "-shm"):
+            Path(f"{self.config.paths.database_path}{suffix}").unlink(missing_ok=True)
 
 
 def _copy_tree(
@@ -1315,6 +1511,25 @@ def _archive_record_path(value: object, name: str) -> PurePosixPath:
     except PathSafetyError as exc:
         raise BackupError(f"unsafe backup {name}: {value}") from exc
     return PurePosixPath(normalized)
+
+
+def _full_app_path(
+    archive_path: Path,
+    relative: PurePosixPath,
+    *,
+    app_id: int,
+    slug: str,
+    deleted: bool,
+) -> Path:
+    if deleted:
+        return (
+            archive_path
+            / "state"
+            / "deleted-apps"
+            / f"{app_id}-{slug}"
+            / Path(*relative.parts[2:])
+        )
+    return archive_path / "state" / Path(*relative.parts)
 
 
 def _safe_backup_component(value: str) -> str:

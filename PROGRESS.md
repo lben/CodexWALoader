@@ -3,32 +3,31 @@
 ## Current state
 
 - Goal: `G002 — Portable migration, scoped backups, and factory reset`
-- Current stage: Stage 2 — Portable migration
-- Phase: explicit platform/app export, verify, plan, import, and preparation
-- Last completed stage: G002 Stage 1 — Scoped backup and restore
+- Current stage: Stage 3 — Factory-reset service and CLI
+- Phase: plan binding, protected backup, staged reset, and offline completion
+- Last completed stage: G002 Stage 2 — Portable migration
 
 ## G002 stage checklist
 
 - [x] Stage 0 — Contract, schema, and compatibility
 - [x] Stage 1 — Scoped backup and restore
-- [ ] Stage 2 — Portable migration
+- [x] Stage 2 — Portable migration
 - [ ] Stage 3 — Factory-reset service and CLI
 - [ ] Stage 4 — Admin UI and operator workflows
 - [ ] Stage 5 — Documentation and release hardening
 
 ## Active acceptance criteria
 
-- Add explicit whole-installation and child-app migration command groups by
-  composing the verified archive services.
-- Support export, verify, plan, and import with owner/name/slug mapping.
-- Allocate imported app ports through the normal service and provide explicit
-  environment preparation without copying host-specific environments.
-- Prove duplicate-import behavior, unrelated-state preservation, and
-  cross-root paths containing spaces and non-ASCII characters.
+- Add factory-reset plans bound to an administrator, expiry, and state
+  generation with reauthentication and exact typed confirmation.
+- Require and verify a protected full backup before destructive work.
+- Stage a fresh migrated installation, switch with rollback safety, preserve
+  backup archives/static configuration, and require administrator bootstrap.
+- Add CLI plan/apply plus durable controlled-completion and audit behavior.
 
 ## Last validation
 
-G002 Stage 1 passed on macOS 26.5.1 with Python 3.12.2:
+G002 Stage 2 passed on macOS 26.5.1 with Python 3.12.2:
 
 ```text
 ./.venv/bin/ruff format --check .
@@ -37,13 +36,15 @@ G002 Stage 1 passed on macOS 26.5.1 with Python 3.12.2:
 ./.venv/bin/pytest -q -k 'not test_port_probe_detects_occupied_port'
 ```
 
-Result: format-v2 full/platform/apps/apps-with-data archives, legacy-v1
-verification, exact category exclusion, canonical record validation,
-platform replacement, app ID/relationship/path remapping, retained-app import,
-deterministic owner/name/slug conflicts, duplicate rejection, resource limits,
-and failure-injected filesystem/database rollback passed. The full safe suite
-passed 223 tests with 1 optional integration skip and 1 sandbox-denied socket
-test deselected, at 85.06% coverage.
+Result: explicit installation/app migration export, verify, plan, and import;
+required owner mapping; ID/relationship/path remapping; target port allocation;
+lazy and explicit uv preparation; duplicate rejection; structured full-archive
+path validation; and cross-root drills with spaces/non-ASCII paths passed.
+Injected selective/full preparation failures rolled back database, filesystem,
+port, and environment state. The drill also found and fixed SQLite WAL-aware
+full-restore rollback. The full safe suite passed 231 tests with 1 optional
+integration skip and 1 sandbox-denied socket test deselected, at 85.01%
+coverage.
 
 ## External evidence
 

@@ -96,3 +96,35 @@ def test_missing_app_cannot_reserve(tmp_path: Path) -> None:
             load_config(environ={}).ports,
             PortPlatform(),
         ).reserve(999)
+
+
+def test_caller_owned_reservation_rolls_back_with_outer_transaction(
+    tmp_path: Path,
+) -> None:
+    database, first, _second = _apps(tmp_path)
+    allocator = PortAllocator(
+        database,
+        load_config(environ={}).ports,
+        PortPlatform(),
+    )
+    with (
+        pytest.raises(RuntimeError, match="rollback"),
+        database.transaction(immediate=True) as connection,
+    ):
+        allocator.reserve_in_transaction(
+            connection,
+            first.id,  # type: ignore[attr-defined]
+        )
+        raise RuntimeError("rollback")
+    with database.connect() as connection:
+        assert (
+            connection.execute(
+                "SELECT allocated_port FROM apps WHERE id = ?",
+                (first.id,),  # type: ignore[attr-defined]
+            ).fetchone()[0]
+            is None
+        )
+        assert (
+            connection.execute("SELECT COUNT(*) FROM port_reservations").fetchone()[0]
+            == 0
+        )

@@ -494,3 +494,38 @@ This file is append-only. New entries are added at the end.
   - Formatting, lint, and strict typing passed.
 - Next action: expose explicit migration commands that compose these services,
   then add target port allocation and environment preparation in Stage 2.
+
+## 2026-07-03 — G002 Stage 2: portable installation and app migration
+
+- Summary: Added administrator-authorized `migration installation` and
+  `migration app` export/verify/plan/import command groups over the shared
+  format-v2 archive services. Installation imports require an app-empty target;
+  app imports require explicit source-to-target owner maps and retain the
+  existing deterministic slug/name conflict controls.
+- Portability: Cross-root tests use spaces and non-ASCII paths. App imports
+  remap every database identity and portable path, preserve unrelated target
+  apps/source artifacts, and allocate ports through `PortAllocator` inside the
+  import transaction. Whole imports allocate fresh target ports, clear runtime
+  identity, preserve desired state, and force stopped observed state.
+- Environments: Imported environments are never copied. Without `--prepare`,
+  versions are marked `preparation_required`; with it, current versions use the
+  normal uv/packaged-SDK test path before commit. Injected uv failures remove
+  partial environments/files and roll back IDs and port reservations.
+- Recovery hardening: The whole-import failure drill exposed that old SQLite
+  WAL state was not part of the rename rollback. Full restore now checkpoints
+  the current database before switching and removes only failed replacement
+  sidecars during rollback. Full verification also validates structured
+  SQLite file paths, relationships, sizes, and hashes rather than trusting a
+  recomputed outer manifest.
+- Idempotency/docs: Full and app imports record archive ID plus manifest hash
+  and reject repeats as `duplicate-import`. Added copyable PowerShell and
+  bash/macOS whole/app transfer runbooks, external-private-prerequisite
+  guidance, deployment preparation behavior, and troubleshooting.
+- Validation:
+  - Focused migration/archive/CLI/docs and injected-failure suites passed.
+  - Full safe suite: 231 passed, 1 optional integration skipped, 1
+    sandbox-denied socket test deselected, 85.01% coverage.
+  - Formatting, lint, strict typing, and diff whitespace checks passed.
+- Private-path review: no repository `private/` content was enumerated or read.
+- Next action: implement the bound, reauthenticated, protected-backup
+  factory-reset service and CLI with staged rollback and controlled completion.

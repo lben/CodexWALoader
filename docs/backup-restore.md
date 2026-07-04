@@ -98,9 +98,10 @@ uv run waloader restore plan APP_BACKUP --as-admin ADMIN `
 ```
 
 Apply repeats the same mappings and adds `--confirm`. Imported active apps are
-stopped, ports and process identities are cleared, and environments are not
-copied. Retained apps remain retained. Database IDs and attachment paths are
-remapped while hashes and immutable app artifacts remain unchanged.
+stopped, receive target ports through the normal reservation service, and
+never trust source ports or process identities. Environments are not copied.
+Retained apps remain retained. Database IDs and attachment paths are remapped
+while hashes and immutable app artifacts remain unchanged.
 
 State is copied to a staging directory, older schemas are migrated, recorded
 PIDs/controller leases are removed, and observed app state is reset to
@@ -114,6 +115,111 @@ filesystems do not offer one transaction spanning several directories, WALoader
 keeps every prior item in a rollback directory until all replacements and the
 restored integrity check succeed. Any exception moves the prior installation
 back. The pre-restore backup remains the final manual recovery point.
+
+## Portable migration
+
+Migration uses the same format-v2 archive, verifier, conflict planner, staged
+file publisher, and rollback code as backup/restore. A migration archive is a
+directory; copy that complete directory without editing it. Full migration
+requires a target database with no child apps. A temporary target administrator
+authorizes the operation and is replaced by the imported source accounts.
+
+Same-host or cross-host Windows PowerShell workflow:
+
+```powershell
+# Source
+uv run waloader migration installation export --name MOVE-ALL `
+  --as-admin SOURCE_ADMIN --config config/waloader.toml
+
+# Copy recursively to <target-data>\backups\MOVE-ALL. For another host, use
+# the corporate-approved transfer mechanism and preserve every file name.
+Copy-Item -Recurse -LiteralPath "<source-data>\backups\MOVE-ALL" `
+  -Destination "<target-data>\backups\MOVE-ALL"
+
+# Clean, stopped target
+uv run waloader db migrate --config config/waloader.toml
+uv run waloader admin bootstrap --username TEMP_ADMIN `
+  --email temp-admin@example.test --config config/waloader.toml
+uv run waloader migration installation verify MOVE-ALL `
+  --as-admin TEMP_ADMIN --config config/waloader.toml
+uv run waloader migration installation plan MOVE-ALL `
+  --as-admin TEMP_ADMIN --config config/waloader.toml
+uv run waloader migration installation import MOVE-ALL --confirm --prepare `
+  --as-admin TEMP_ADMIN --config config/waloader.toml
+```
+
+bash/macOS workflow:
+
+```bash
+# Source
+uv run waloader migration installation export --name MOVE-ALL \
+  --as-admin SOURCE_ADMIN --config config/waloader.toml
+
+# Copy or transfer the complete archive directory.
+cp -R -- "<source-data>/backups/MOVE-ALL" "<target-data>/backups/MOVE-ALL"
+
+# Clean, stopped target
+uv run waloader db migrate --config config/waloader.toml
+uv run waloader admin bootstrap --username TEMP_ADMIN \
+  --email temp-admin@example.test --config config/waloader.toml
+uv run waloader migration installation verify MOVE-ALL \
+  --as-admin TEMP_ADMIN --config config/waloader.toml
+uv run waloader migration installation plan MOVE-ALL \
+  --as-admin TEMP_ADMIN --config config/waloader.toml
+uv run waloader migration installation import MOVE-ALL --confirm --prepare \
+  --as-admin TEMP_ADMIN --config config/waloader.toml
+```
+
+For selected apps, omit `--include-data` for definitions only, or add it for
+datasets, app users/observations, evidence, and app-scoped uploads:
+
+```powershell
+# Source
+uv run waloader migration app export --name MOVE-APPS `
+  --app APP_ONE --app APP_TWO --include-data --as-admin SOURCE_ADMIN `
+  --config config/waloader.toml
+
+# Target, after recursively copying MOVE-APPS into its backups directory
+uv run waloader migration app verify MOVE-APPS --as-admin TARGET_ADMIN `
+  --config config/waloader.toml
+uv run waloader migration app plan MOVE-APPS --as-admin TARGET_ADMIN `
+  --owner-map SOURCE_OWNER=TARGET_OWNER `
+  --slug-map APP_ONE=APP_ONE_IMPORTED `
+  --name-map APP_ONE="Imported App One" --config config/waloader.toml
+uv run waloader migration app import MOVE-APPS --confirm --prepare `
+  --as-admin TARGET_ADMIN --owner-map SOURCE_OWNER=TARGET_OWNER `
+  --slug-map APP_ONE=APP_ONE_IMPORTED `
+  --name-map APP_ONE="Imported App One" --config config/waloader.toml
+```
+
+bash/macOS uses the same arguments with `\` line continuations:
+
+```bash
+uv run waloader migration app export --name MOVE-APPS \
+  --app APP_ONE --app APP_TWO --include-data --as-admin SOURCE_ADMIN \
+  --config config/waloader.toml
+uv run waloader migration app plan MOVE-APPS --as-admin TARGET_ADMIN \
+  --owner-map SOURCE_OWNER=TARGET_OWNER --slug-map APP_ONE=APP_ONE_IMPORTED \
+  --name-map APP_ONE="Imported App One" --config config/waloader.toml
+uv run waloader migration app import MOVE-APPS --confirm --prepare \
+  --as-admin TARGET_ADMIN --owner-map SOURCE_OWNER=TARGET_OWNER \
+  --slug-map APP_ONE=APP_ONE_IMPORTED \
+  --name-map APP_ONE="Imported App One" --config config/waloader.toml
+```
+
+`--prepare` rebuilds and tests each current environment through the normal uv
+and SDK path before the import commits. Without it, imported versions are
+marked `preparation_required`; redeploy them before resume. Preparation failure
+rolls back imported database IDs, files, and ports. Full imports allocate fresh
+target ports, preserve source desired state but force stopped observed state,
+and clear sessions, leases, commands, PIDs, and host-specific environments.
+
+An archive ID plus manifest hash makes import idempotency explicit: importing
+the same archive twice is rejected as `duplicate-import`. App imports allocate
+new integer IDs and preserve internal relationships; they never modify source
+state or unrelated target apps. Private uv configuration, certificate files,
+credentials, and other opaque external prerequisites are not inside the
+archive and must be provisioned separately on the target.
 
 ## Disaster-recovery drill
 

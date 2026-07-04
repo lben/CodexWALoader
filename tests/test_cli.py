@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ import pytest
 from waloader.cli import main
 from waloader.db import AppRepository, Database, UserRepository
 from waloader.domain import Role
+from waloader.platform import PlatformAdapter
 from waloader.services.uv import CommandResult
 
 
@@ -331,6 +333,149 @@ def test_backup_restore_and_cleanup_commands(
     )
     assert main(["cleanup", "run", "--as-admin", "admin", *config_args]) == 0
     assert "logs_deleted" in json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+
+
+def test_child_app_migration_cli_export_verify_plan_and_import(
+    tmp_path: Path,
+    capsys: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        PlatformAdapter,
+        "is_port_available",
+        staticmethod(lambda _host, _port: True),
+    )
+    source_data = tmp_path / "source ü data"
+    source_config = tmp_path / "source config.toml"
+    source_config.write_text(
+        f'[paths]\ndata_dir = "{source_data.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    source_database = Database(source_data / "waloader.db")
+    source_database.migrate()
+    UserRepository(source_database).create(
+        username="admin",
+        email="source-admin@example.test",
+        role=Role.ADMIN,
+        password_hash="hash",
+    )
+    owner = UserRepository(source_database).create(
+        username="owner",
+        email="source-owner@example.test",
+        role=Role.APP_OWNER,
+        password_hash="hash",
+    )
+    AppRepository(source_database).create(
+        owner_id=owner.id,
+        name="Sample",
+        slug="sample",
+    )
+    source_args = [
+        "--as-admin",
+        "admin",
+        "--config",
+        str(source_config),
+    ]
+    assert (
+        main(
+            [
+                "migration",
+                "app",
+                "export",
+                "--name",
+                "cli-app-migration",
+                "--app",
+                "sample",
+                *source_args,
+            ]
+        )
+        == 0
+    )
+    exported = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert exported["purpose"] == "migration"
+    assert exported["scope"] == "apps"
+
+    target_data = tmp_path / "target é data"
+    target_config = tmp_path / "target config.toml"
+    target_config.write_text(
+        f'[paths]\ndata_dir = "{target_data.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    target_database = Database(target_data / "waloader.db")
+    target_database.migrate()
+    UserRepository(target_database).create(
+        username="target-admin",
+        email="target-admin@example.test",
+        role=Role.ADMIN,
+        password_hash="hash",
+    )
+    UserRepository(target_database).create(
+        username="owner",
+        email="target-owner@example.test",
+        role=Role.APP_OWNER,
+        password_hash="hash",
+    )
+    shutil.copytree(
+        source_data / "backups" / "cli-app-migration",
+        target_data / "backups" / "cli-app-migration",
+    )
+    target_args = [
+        "--as-admin",
+        "target-admin",
+        "--config",
+        str(target_config),
+    ]
+    assert (
+        main(
+            [
+                "migration",
+                "app",
+                "verify",
+                "cli-app-migration",
+                *target_args,
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["valid"] is True  # type: ignore[attr-defined]
+    assert (
+        main(
+            [
+                "migration",
+                "app",
+                "plan",
+                "cli-app-migration",
+                "--owner-map",
+                "owner=owner",
+                *target_args,
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["import"]["applicable"] is True  # type: ignore[attr-defined]
+    assert (
+        main(
+            [
+                "migration",
+                "app",
+                "import",
+                "cli-app-migration",
+                "--confirm",
+                "--owner-map",
+                "owner=owner",
+                *target_args,
+            ]
+        )
+        == 0
+    )
+    imported = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert imported["import"]["mode"] == "app-merge"
+    with target_database.connect() as connection:
+        row = connection.execute(
+            "SELECT observed_state, allocated_port FROM apps WHERE slug = 'sample'"
+        ).fetchone()
+    assert row["observed_state"] == "stopped"
+    assert int(row["allocated_port"]) >= 8601
 
 
 def test_startup_generation_command(tmp_path: Path, capsys: object) -> None:

@@ -97,6 +97,14 @@ The command is identical in bash. It creates a safety backup, stages the
 replacement, migrates and verifies it, and rolls back all switched items on
 failure.
 
+Portable installation and app transfers use the administrator-only
+`waloader migration installation ...` and `waloader migration app ...`
+commands over those same services. Always run `verify`, then `plan`, before the
+confirmed import. The plan exposes owner/slug/name conflicts and prerequisites;
+the optional `--prepare` rebuilds current environments before commit. See the
+copyable PowerShell and bash/macOS runbooks in
+[`backup-restore.md`](backup-restore.md#portable-migration).
+
 The Maintenance tab displays effective retention periods. Manual maintenance
 requires confirmation, creates a changed-state backup when needed, deletes
 only eligible verified old backups, hard-deletes expired retained apps, and

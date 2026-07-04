@@ -26,6 +26,7 @@ from waloader.runtime import (
     RuntimeCommandError,
     WALoaderSupervisor,
 )
+from waloader.sdk_support import SDKArtifactError, resolve_sdk_project_dir
 from waloader.services import (
     AuthenticationError,
     AuthenticationService,
@@ -42,13 +43,15 @@ from waloader.services.backups import (
     BackupError,
     BackupInfo,
     BackupService,
+    RestorePlan,
     RestoreService,
 )
 from waloader.services.caddy import CaddyError, CaddyService
 from waloader.services.controller_requests import ControllerRequestService
 from waloader.services.health import HealthService
 from waloader.services.maintenance import MaintenanceError
-from waloader.services.ports import PortAllocator
+from waloader.services.migrations import MigrationError, MigrationService
+from waloader.services.ports import PortAllocationError, PortAllocator
 from waloader.services.processes import ProcessManager, ProcessManagerError
 from waloader.services.startup import (
     StartupDefinitionError,
@@ -249,6 +252,82 @@ def _parser() -> argparse.ArgumentParser:
             )
         if name == "apply":
             command.add_argument("--confirm", action="store_true")
+
+    migration = commands.add_parser(
+        "migration",
+        help="Export or import portable installation and child-app archives.",
+    )
+    migration_kinds = migration.add_subparsers(
+        dest="migration_kind",
+        required=True,
+    )
+    installation_migration = migration_kinds.add_parser(
+        "installation",
+        help="Migrate a complete WALoader installation.",
+    )
+    installation_commands = installation_migration.add_subparsers(
+        dest="migration_command",
+        required=True,
+    )
+    for name in ("export", "verify", "plan", "import"):
+        command = installation_commands.add_parser(name)
+        _operator_arguments(command)
+        if name == "export":
+            command.add_argument("--name")
+        else:
+            command.add_argument("name")
+        if name == "import":
+            command.add_argument("--confirm", action="store_true")
+            command.add_argument(
+                "--prepare",
+                action="store_true",
+                help="Build and test current child environments before commit.",
+            )
+
+    app_migration = migration_kinds.add_parser(
+        "app",
+        help="Migrate selected child applications.",
+    )
+    app_migration_commands = app_migration.add_subparsers(
+        dest="migration_command",
+        required=True,
+    )
+    export_apps = app_migration_commands.add_parser("export")
+    _operator_arguments(export_apps)
+    export_apps.add_argument("--name")
+    export_apps.add_argument("--app", action="append", default=[])
+    export_apps.add_argument("--all-apps", action="store_true")
+    export_apps.add_argument("--include-data", action="store_true")
+    for name in ("verify", "plan", "import"):
+        command = app_migration_commands.add_parser(name)
+        _operator_arguments(command)
+        command.add_argument("name")
+        if name != "verify":
+            command.add_argument(
+                "--owner-map",
+                action="append",
+                default=[],
+                metavar="SOURCE=TARGET",
+            )
+            command.add_argument(
+                "--slug-map",
+                action="append",
+                default=[],
+                metavar="SOURCE=TARGET",
+            )
+            command.add_argument(
+                "--name-map",
+                action="append",
+                default=[],
+                metavar="SOURCE_SLUG=TARGET_NAME",
+            )
+        if name == "import":
+            command.add_argument("--confirm", action="store_true")
+            command.add_argument(
+                "--prepare",
+                action="store_true",
+                help="Build and test imported current environments before commit.",
+            )
 
     cleanup = commands.add_parser("cleanup", help="Run retention maintenance.")
     cleanup_commands = cleanup.add_subparsers(dest="cleanup_command", required=True)
@@ -466,6 +545,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "caddy",
             "cleanup",
             "controller",
+            "migration",
             "restore",
             "startup",
         }:
@@ -493,6 +573,83 @@ def main(argv: Sequence[str] | None = None) -> int:
                         sort_keys=True,
                     )
                 )
+                return 0
+            if args.command == "migration":
+                principal = _local_admin(database, args.as_admin)
+                migrations = MigrationService(
+                    database,
+                    config,
+                    platform,
+                    sdk_project_dir=(
+                        resolve_sdk_project_dir()
+                        if getattr(args, "prepare", False)
+                        else None
+                    ),
+                )
+                if args.migration_kind == "installation":
+                    if args.migration_command == "export":
+                        migration_result: BackupInfo | RestorePlan = (
+                            migrations.export_installation(
+                                principal,
+                                name=args.name,
+                            )
+                        )
+                    elif args.migration_command == "verify":
+                        migration_result = migrations.verify_installation(
+                            principal,
+                            args.name,
+                        )
+                    elif args.migration_command == "plan":
+                        migration_result = migrations.plan_installation(
+                            principal,
+                            args.name,
+                        )
+                    else:
+                        migration_result = migrations.import_installation(
+                            principal,
+                            args.name,
+                            confirmed=args.confirm,
+                            prepare=args.prepare,
+                        )
+                elif args.migration_command == "export":
+                    migration_result = migrations.export_apps(
+                        principal,
+                        app_slugs=args.app,
+                        all_apps=args.all_apps,
+                        include_data=args.include_data,
+                        name=args.name,
+                    )
+                elif args.migration_command == "verify":
+                    migration_result = migrations.verify_apps(principal, args.name)
+                else:
+                    owner_map = _key_value_map(args.owner_map, "owner map")
+                    slug_map = _key_value_map(args.slug_map, "slug map")
+                    name_map = _key_value_map(args.name_map, "name map")
+                    migration_result = (
+                        migrations.import_apps(
+                            principal,
+                            args.name,
+                            confirmed=args.confirm,
+                            owner_map=owner_map,
+                            slug_map=slug_map,
+                            name_map=name_map,
+                            prepare=args.prepare,
+                        )
+                        if args.migration_command == "import"
+                        else migrations.plan_apps(
+                            principal,
+                            args.name,
+                            owner_map=owner_map,
+                            slug_map=slug_map,
+                            name_map=name_map,
+                        )
+                    )
+                payload = (
+                    _backup_json(migration_result)
+                    if isinstance(migration_result, BackupInfo)
+                    else _restore_plan_json(migration_result)
+                )
+                print(json.dumps(payload, indent=2, sort_keys=True))
                 return 0
             if args.command in {"backup", "restore", "cleanup"}:
                 backups = BackupService(database, config)
@@ -585,22 +742,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
                         print(
                             json.dumps(
-                                {
-                                    "backup": _backup_json(plan.backup),
-                                    "target_data_dir": str(plan.target_data_dir),
-                                    "safety_backup_required": (
-                                        plan.safety_backup_required
-                                    ),
-                                    "external_prerequisites": list(
-                                        plan.external_prerequisites
-                                    ),
-                                    "replaced_items": list(plan.replaced_items),
-                                    "import": (
-                                        _import_plan_json(plan.import_plan)
-                                        if plan.import_plan is not None
-                                        else None
-                                    ),
-                                },
+                                _restore_plan_json(plan),
                                 indent=2,
                                 sort_keys=True,
                             )
@@ -785,9 +927,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         DatabaseError,
         PasswordPolicyError,
         PathSafetyError,
+        PortAllocationError,
         MaintenanceError,
+        MigrationError,
         ProcessManagerError,
         RuntimeCommandError,
+        SDKArtifactError,
         StartupDefinitionError,
         UvError,
     ) as exc:
@@ -817,6 +962,21 @@ def _backup_json(info: BackupInfo) -> dict[str, object]:
         "selected_apps": list(info.selected_apps),
         "includes_app_data": info.includes_app_data,
         "protected_until": info.protected_until,
+    }
+
+
+def _restore_plan_json(plan: RestorePlan) -> dict[str, object]:
+    return {
+        "backup": _backup_json(plan.backup),
+        "target_data_dir": str(plan.target_data_dir),
+        "safety_backup_required": plan.safety_backup_required,
+        "external_prerequisites": list(plan.external_prerequisites),
+        "replaced_items": list(plan.replaced_items),
+        "import": (
+            _import_plan_json(plan.import_plan)
+            if plan.import_plan is not None
+            else None
+        ),
     }
 
 

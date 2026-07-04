@@ -72,6 +72,24 @@ visible but does not immediately fail the app.
 - A restore failure automatically switches prior items back; retain the
   mandatory pre-restore safety backup.
 
+## Migration fails
+
+- Confirm the archive directory was copied recursively into the target
+  `backups` directory and was not renamed or edited.
+- Use `migration installation verify|plan` only for a full migration archive,
+  and `migration app verify|plan` only for an app migration archive.
+- A whole-installation target may have its temporary bootstrap administrator,
+  but no child apps. App migration needs every mapped target owner to exist.
+- Resolve every slug/name/owner conflict explicitly and repeat the same maps
+  on `import`.
+- `no available child app port` means the configured target range is occupied
+  or reserved; WALoader does not reuse a source port.
+- If `--prepare` reports uv/index/certificate failure, provision the opaque
+  private prerequisite on the target and retry. The failed import leaves no
+  partial app, environment, or port reservation.
+- `duplicate-import` is intentional idempotency protection. Export a new
+  archive rather than editing an existing manifest.
+
 ## Corporate or host restrictions
 
 WALoader cannot grant firewall access, install corporate certificates, enable

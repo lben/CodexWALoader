@@ -54,6 +54,14 @@ Database pointers to immutable files change inside explicit transactions.
 Version promotion, dataset replacement, backup publication, and restore
 switching validate staged state before atomic same-filesystem renames.
 
+The archive service is also the portable migration engine. A typed scope and
+purpose distinguish manual backup from installation/app migration without
+creating a second format. Full import checkpoints SQLite before switching its
+main file; selective import remaps IDs and paths inside one database
+transaction while staged files remain rollback-capable. Both clear runtime
+identity, and migration asks the normal port allocator and uv preparation
+adapters for target-specific state.
+
 ## Runtime ownership
 
 `waloader serve` is the normal entry point. The controller holds both a file
