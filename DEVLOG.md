@@ -529,3 +529,46 @@ This file is append-only. New entries are added at the end.
 - Private-path review: no repository `private/` content was enumerated or read.
 - Next action: implement the bound, reauthenticated, protected-backup
   factory-reset service and CLI with staged rollback and controlled completion.
+
+## 2026-07-03 — G002 Stage 3: protected, rollback-safe factory reset
+
+- Authorization: Added administrator password reauthentication, one-time
+  cryptographically random plan tokens stored only as hashes, ten-minute
+  expiry, requester/state-generation binding, exact `RESET WALOADER`
+  confirmation, consumed/replayed-plan rejection, and redacted planned,
+  denied, confirmed, failed, and successful audit evidence.
+- Backup/retention: Apply creates and re-verifies a full archive with purpose
+  `factory-reset` before stopping processes or switching state. Protection uses
+  the effective `retention.factory_reset_backup_days` (183 by default);
+  retention tests prove shorter normal retention cannot delete it early and
+  invalid protection metadata is not auto-deleted.
+- Reset/recovery: The service verifies recorded child ownership, stops only
+  verified child/Caddy processes, preserves desired state in the recovery
+  backup, builds a fresh fully migrated database, empties app/data/runtime/log/
+  generated-Caddy directories, and preserves all backups, static config,
+  installed code, uv cache, and opaque prerequisite references. The fresh
+  database has no users/apps, requires bootstrap, and stores nonsecret recovery
+  event/request/audit metadata plus the protected archive record.
+- Interruption safety: A durable root-level switch journal and same-filesystem
+  rollback directories distinguish `switching` from verified `committed`
+  state. CLI and UI startup recover the old installation before opening SQLite
+  after an interrupted switch. Injected backup creation, verification, and
+  mid-switch failures leave usable prior state; the protected backup also
+  successfully restores the pre-reset installation.
+- Interfaces: Added `waloader admin factory-reset plan|apply`, secure prompt/
+  protected-stdin password input, structured previews/results, startup journal
+  recovery, and a durable online request. The foreground supervisor detects the
+  request, stops Streamlit, releases the controller lease, completes offline,
+  and exits rather than mutating its live database in a rerun.
+- Documentation: Added PowerShell and bash/macOS reset/application/recovery
+  runbooks, retention protection, controlled-shutdown architecture, bootstrap
+  instructions, and troubleshooting.
+- Validation:
+  - Focused factory-reset, CLI, supervisor, archive/retention, migration, and
+    documentation suites passed.
+  - Full safe suite: 244 passed, 1 optional integration skipped, 1
+    sandbox-denied socket test deselected, 85.24% coverage.
+  - Formatting, lint, strict typing, and diff whitespace checks passed.
+- Private-path review: no repository `private/` content was enumerated or read.
+- Next action: expose the shared archive/migration/reset services through
+  complete administrator UI workflows and Streamlit AppTest coverage.

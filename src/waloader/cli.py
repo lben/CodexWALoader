@@ -14,6 +14,7 @@ from waloader.config import ConfigError, load_config
 from waloader.db import Database, DatabaseError, SettingsRepository
 from waloader.domain import (
     ArchiveImportPlan,
+    ArchivePurpose,
     ArchiveScope,
     ArchiveSelection,
     Role,
@@ -48,6 +49,13 @@ from waloader.services.backups import (
 )
 from waloader.services.caddy import CaddyError, CaddyService
 from waloader.services.controller_requests import ControllerRequestService
+from waloader.services.factory_reset import (
+    FactoryResetError,
+    FactoryResetPlan,
+    FactoryResetResult,
+    FactoryResetService,
+    recover_interrupted_factory_reset,
+)
 from waloader.services.health import HealthService
 from waloader.services.maintenance import MaintenanceError
 from waloader.services.migrations import MigrationError, MigrationService
@@ -138,6 +146,35 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--confirm", action="store_true")
         if name == "reset-password":
             command.add_argument("--password-stdin", action="store_true")
+    factory_reset = admin_commands.add_parser(
+        "factory-reset",
+        help="Plan or apply a protected, rollback-safe factory reset.",
+    )
+    factory_reset_commands = factory_reset.add_subparsers(
+        dest="factory_reset_command",
+        required=True,
+    )
+    reset_plan = factory_reset_commands.add_parser("plan")
+    _operator_arguments(reset_plan)
+    reset_plan.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="Read the current administrator password from stdin.",
+    )
+    reset_apply = factory_reset_commands.add_parser("apply")
+    _operator_arguments(reset_apply)
+    reset_apply.add_argument("--plan-token", required=True)
+    reset_apply.add_argument(
+        "--confirm",
+        required=True,
+        metavar="PHRASE",
+        help='Must be exactly "RESET WALOADER".',
+    )
+    reset_apply.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="Read the current administrator password from stdin.",
+    )
 
     settings = commands.add_parser(
         "settings",
@@ -361,6 +398,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         config = load_config(args.config)
+        recover_interrupted_factory_reset(config)
         if (
             args.command == "config"
             and config.paths.database_path.is_file()
@@ -466,6 +504,42 @@ def main(argv: Sequence[str] | None = None) -> int:
                 active=args.user_command == "activate",
             )
             print(json.dumps(_user_json(changed), indent=2, sort_keys=True))
+            return 0
+        if args.command == "admin" and args.admin_command == "factory-reset":
+            ensure_owned_directories(config.paths)
+            database = Database(config.paths.database_path)
+            database.migrate()
+            config = load_config(
+                args.config,
+                database_overrides=SettingsRepository(database).all(),
+            )
+            principal = _local_admin(database, args.as_admin)
+            reset_service = FactoryResetService(
+                database,
+                config,
+                current_platform(),
+            )
+            password = _current_password(args.password_stdin)
+            if args.factory_reset_command == "plan":
+                reset_result: FactoryResetPlan | FactoryResetResult = (
+                    reset_service.plan(
+                        principal,
+                        password=password,
+                    )
+                )
+            else:
+                reset_result = reset_service.apply(
+                    principal,
+                    plan_token=args.plan_token,
+                    confirmation=args.confirm,
+                    password=password,
+                )
+            payload = (
+                _factory_reset_plan_json(reset_result)
+                if isinstance(reset_result, FactoryResetPlan)
+                else _factory_reset_result_json(reset_result)
+            )
+            print(json.dumps(payload, indent=2, sort_keys=True))
             return 0
         if args.command == "settings":
             ensure_owned_directories(config.paths)
@@ -925,6 +999,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         CaddyError,
         ControllerAlreadyRunning,
         DatabaseError,
+        FactoryResetError,
         PasswordPolicyError,
         PathSafetyError,
         PortAllocationError,
@@ -962,6 +1037,40 @@ def _backup_json(info: BackupInfo) -> dict[str, object]:
         "selected_apps": list(info.selected_apps),
         "includes_app_data": info.includes_app_data,
         "protected_until": info.protected_until,
+    }
+
+
+def _factory_reset_plan_json(plan: FactoryResetPlan) -> dict[str, object]:
+    return {
+        "plan_id": plan.plan_id,
+        "plan_token": plan.token,
+        "state_generation": plan.state_generation,
+        "created_at": plan.created_at,
+        "expires_at": plan.expires_at,
+        "mandatory_backup": {
+            "scope": ArchiveScope.FULL.value,
+            "purpose": ArchivePurpose.FACTORY_RESET.value,
+            "protected_until": plan.protected_until,
+            "protection_days": plan.protection_days,
+        },
+        "delete_counts": dict(plan.delete_counts),
+        "delete_paths": list(plan.delete_paths),
+        "preserved": list(plan.preserved),
+        "confirmation_phrase": plan.confirmation_phrase,
+        "controller_must_be_stopped": plan.controller_must_be_stopped,
+    }
+
+
+def _factory_reset_result_json(result: FactoryResetResult) -> dict[str, object]:
+    return {
+        "request_id": result.request_id,
+        "backup": _backup_json(result.backup),
+        "protected_until": result.protected_until,
+        "event_id": result.event_id,
+        "bootstrap_required": result.bootstrap_required,
+        "next_step": (
+            "Run waloader admin bootstrap before starting normal WALoader use."
+        ),
     }
 
 
@@ -1069,6 +1178,12 @@ def _new_password(password_stdin: bool) -> str:
     if password != confirmation:
         raise PasswordPolicyError("password confirmation does not match")
     return password
+
+
+def _current_password(password_stdin: bool) -> str:
+    if password_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    return getpass.getpass("Current administrator password: ")
 
 
 def _user_json(user: UserRecord) -> dict[str, object]:

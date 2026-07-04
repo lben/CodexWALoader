@@ -99,3 +99,10 @@ def test_cli_exposes_required_operator_commands() -> None:
     migration_help = migration_parser.format_help()
     assert "installation" in migration_help
     assert "app" in migration_help
+
+    admin_parser = next(
+        action
+        for action in parser._actions
+        if getattr(action, "dest", None) == "command"
+    ).choices["admin"]
+    assert "factory-reset" in admin_parser.format_help()

@@ -47,6 +47,14 @@ maintenance skips creation when the newest valid backup already represents
 that generation. Retention examines only verified backups and never deletes the
 newest valid backup.
 
+Factory-reset backups are always full, have purpose `factory-reset`, and carry
+an immutable `protected_until` timestamp calculated when the reset is applied.
+Normal `backup_days` cleanup skips them until that timestamp even when the
+normal retention period is shorter. Changing
+`retention.factory_reset_backup_days` affects only future reset backups.
+Malformed/tampered protection metadata makes an archive invalid; cleanup does
+not delete invalid archives automatically.
+
 ## Commands
 
 PowerShell:

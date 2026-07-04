@@ -12,6 +12,7 @@ from waloader.paths import ensure_owned_directories
 from waloader.platform import current_platform
 from waloader.runtime import RuntimeCommandService, WALoaderSupervisor
 from waloader.services.authorization import Principal
+from waloader.services.factory_reset import FactoryResetRequest
 
 
 class FakeProcess:
@@ -129,6 +130,55 @@ def test_supervisor_gracefully_stops_ui_on_keyboard_interrupt(
             ).fetchone()
             is None
         )
+
+
+def test_supervisor_stops_ui_and_controller_before_completing_reset(
+    tmp_path: Path,
+) -> None:
+    config = load_config(environ={"WALOADER_DATA_DIR": str(tmp_path / "state")})
+    ensure_owned_directories(config.paths)
+    database = Database(config.paths.database_path)
+    database.migrate()
+    fake_ui = RunningProcess()
+    supervisor = WALoaderSupervisor(
+        database,
+        config,
+        current_platform(),
+        config_path=None,
+        process_factory=lambda _command, _cwd, _environment: fake_ui,
+        sleep=lambda _seconds: None,
+    )
+
+    class PendingReset:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.completed = False
+            self.config = config
+            self.backups = type("Backups", (), {"config": config})()
+
+        def next_pending_request(self) -> FactoryResetRequest | None:
+            self.calls += 1
+            if self.calls == 1:
+                return None
+            return FactoryResetRequest("request", "plan", "pending")
+
+        def complete_request(self, request_id: str) -> None:
+            assert request_id == "request"
+            assert fake_ui.terminated
+            with database.connect() as connection:
+                assert (
+                    connection.execute(
+                        "SELECT 1 FROM controller_leases WHERE name = 'controller'"
+                    ).fetchone()
+                    is None
+                )
+            self.completed = True
+
+    pending = PendingReset()
+    supervisor.factory_reset = pending  # type: ignore[assignment]
+    assert supervisor.run() == 0
+    assert pending.completed
+    assert fake_ui.terminated
 
 
 def test_supervisor_auto_resumes_desired_apps_when_enabled(

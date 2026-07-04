@@ -3,31 +3,31 @@
 ## Current state
 
 - Goal: `G002 — Portable migration, scoped backups, and factory reset`
-- Current stage: Stage 3 — Factory-reset service and CLI
-- Phase: plan binding, protected backup, staged reset, and offline completion
-- Last completed stage: G002 Stage 2 — Portable migration
+- Current stage: Stage 4 — Admin UI and operator workflows
+- Phase: scoped archive, migration, protected-backup, and reset UI workflows
+- Last completed stage: G002 Stage 3 — Factory-reset service and CLI
 
 ## G002 stage checklist
 
 - [x] Stage 0 — Contract, schema, and compatibility
 - [x] Stage 1 — Scoped backup and restore
 - [x] Stage 2 — Portable migration
-- [ ] Stage 3 — Factory-reset service and CLI
+- [x] Stage 3 — Factory-reset service and CLI
 - [ ] Stage 4 — Admin UI and operator workflows
 - [ ] Stage 5 — Documentation and release hardening
 
 ## Active acceptance criteria
 
-- Add factory-reset plans bound to an administrator, expiry, and state
-  generation with reauthentication and exact typed confirmation.
-- Require and verify a protected full backup before destructive work.
-- Stage a fresh migrated installation, switch with rollback safety, preserve
-  backup archives/static configuration, and require administrator bootstrap.
-- Add CLI plan/apply plus durable controlled-completion and audit behavior.
+- Add complete scoped-backup selectors, archive protection explanations, and
+  migration verify/plan/import previews to the Administration UI.
+- Add reauthenticated factory-reset planning, exact confirmation, durable
+  supervisor handoff, shutdown/recovery guidance, and progress states.
+- Cover UI success, denial, validation, empty/conflict, stale-plan, and
+  service-failure states with Streamlit AppTest.
 
 ## Last validation
 
-G002 Stage 2 passed on macOS 26.5.1 with Python 3.12.2:
+G002 Stage 3 passed on macOS 26.5.1 with Python 3.12.2:
 
 ```text
 ./.venv/bin/ruff format --check .
@@ -36,14 +36,14 @@ G002 Stage 2 passed on macOS 26.5.1 with Python 3.12.2:
 ./.venv/bin/pytest -q -k 'not test_port_probe_detects_occupied_port'
 ```
 
-Result: explicit installation/app migration export, verify, plan, and import;
-required owner mapping; ID/relationship/path remapping; target port allocation;
-lazy and explicit uv preparation; duplicate rejection; structured full-archive
-path validation; and cross-root drills with spaces/non-ASCII paths passed.
-Injected selective/full preparation failures rolled back database, filesystem,
-port, and environment state. The drill also found and fixed SQLite WAL-aware
-full-restore rollback. The full safe suite passed 231 tests with 1 optional
-integration skip and 1 sandbox-denied socket test deselected, at 85.01%
+Result: bound/re-authenticated/expiring plans, exact typed confirmation,
+one-time replay protection, protected full backup, verified owned process/Caddy
+shutdown, staged fresh schema, bootstrap requirement, durable reset outcome,
+and journaled rollback/restart recovery passed. Backup creation, backup
+verification, process, and mid-switch failures preserve the original
+installation; the protected archive restores it. CLI and controlled supervisor
+completion passed. The full safe suite passed 244 tests with 1 optional
+integration skip and 1 sandbox-denied socket test deselected, at 85.24%
 coverage.
 
 ## External evidence

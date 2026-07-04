@@ -129,6 +129,78 @@ def test_admin_bootstrap_reads_password_from_stdin(
     assert "another safe administrator password" not in error
 
 
+def test_factory_reset_cli_plan_and_apply_require_protected_stdin_password(
+    tmp_path: Path,
+    capsys: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "waloader.toml"
+    data = tmp_path / "factory reset state"
+    config.write_text(
+        f'[paths]\ndata_dir = "{data.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    password = "a safe administrator password"
+    monkeypatch.setattr("sys.stdin", StringIO(f"{password}\n"))
+    assert (
+        main(
+            [
+                "admin",
+                "bootstrap",
+                "--username",
+                "admin",
+                "--email",
+                "admin@example.test",
+                "--password-stdin",
+                "--config",
+                str(config),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()  # type: ignore[attr-defined]
+
+    base = [
+        "--as-admin",
+        "admin",
+        "--password-stdin",
+        "--config",
+        str(config),
+    ]
+    monkeypatch.setattr("sys.stdin", StringIO(f"{password}\n"))
+    assert main(["admin", "factory-reset", "plan", *base]) == 0
+    plan = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert plan["confirmation_phrase"] == "RESET WALOADER"
+    assert plan["mandatory_backup"]["scope"] == "full"
+    assert plan["mandatory_backup"]["protection_days"] == 183
+    assert password not in json.dumps(plan)
+
+    monkeypatch.setattr("sys.stdin", StringIO(f"{password}\n"))
+    assert (
+        main(
+            [
+                "admin",
+                "factory-reset",
+                "apply",
+                "--plan-token",
+                plan["plan_token"],
+                "--confirm",
+                "RESET WALOADER",
+                *base,
+            ]
+        )
+        == 0
+    )
+    applied_output = capsys.readouterr().out  # type: ignore[attr-defined]
+    applied = json.loads(applied_output)
+    assert applied["bootstrap_required"] is True
+    assert applied["backup"]["purpose"] == "factory-reset"
+    assert applied["backup"]["protected_until"] is not None
+    assert password not in applied_output
+    with Database(data / "waloader.db").connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+
+
 def test_uv_preflight_command(
     capsys: object,
     monkeypatch: pytest.MonkeyPatch,

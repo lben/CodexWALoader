@@ -90,6 +90,24 @@ visible but does not immediately fail the app.
 - `duplicate-import` is intentional idempotency protection. Export a new
   archive rather than editing an existing manifest.
 
+## Factory reset does not proceed
+
+- `plan is stale` means state changed after planning. Review a new plan and use
+  its new token; tokens are one-time and expire after ten minutes.
+- Confirmation is exact and case-sensitive: `RESET WALOADER`.
+- Offline CLI apply requires `waloader serve` to be stopped. The Administration
+  web workflow queues controlled supervisor shutdown instead.
+- A stale child PID/identity is never killed. Run reconciliation, inspect the
+  process, and create a new plan.
+- Backup creation or verification failure leaves the existing database/files
+  in place. Correct disk-space/path/archive issues and create a new plan.
+- A switch failure restores prior items and leaves the protected reset backup.
+  Do not delete `.factory-reset-switch.json` manually; the next WALoader CLI/UI
+  startup uses it to finish deterministic recovery.
+- After success, login is intentionally unavailable until
+  `waloader admin bootstrap` creates the new first administrator. Recovery
+  metadata and the protected backup remain available afterward.
+
 ## Corporate or host restrictions
 
 WALoader cannot grant firewall access, install corporate certificates, enable

@@ -111,6 +111,70 @@ only eligible verified old backups, hard-deletes expired retained apps, and
 cleans logs independently. The request is executed by the single live
 controller rather than by a Streamlit rerun.
 
+## Factory reset
+
+Factory reset removes every platform account, app, version, dataset, app user,
+attachment, upload, deleted-app archive, runtime, generated Caddy file, and
+log. It preserves the installed WALoader package, static TOML/environment
+configuration, uv cache, opaque private prerequisite references, and every
+backup archive.
+
+The operation is deliberately two-step and administrator-only. Planning
+requires the current password and returns a one-time token bound to that
+administrator, the current state generation, and a ten-minute expiry. Any
+intervening state change makes the plan stale. Apply requires the same current
+password and the exact case-sensitive phrase `RESET WALOADER`; passwords are
+prompted without echo or may come from a protected stdin source, never a
+command-line argument.
+
+Windows PowerShell, with `waloader serve` stopped:
+
+```powershell
+$plan = uv run waloader admin factory-reset plan --as-admin ADMIN `
+  --config config/waloader.toml | ConvertFrom-Json
+uv run waloader admin factory-reset apply --as-admin ADMIN `
+  --plan-token $plan.plan_token --confirm "RESET WALOADER" `
+  --config config/waloader.toml
+```
+
+bash/macOS, with `waloader serve` stopped:
+
+```bash
+PLAN_TOKEN="$(
+  uv run waloader admin factory-reset plan --as-admin ADMIN \
+    --config config/waloader.toml |
+  python -c 'import json,sys; print(json.load(sys.stdin)["plan_token"])'
+)"
+uv run waloader admin factory-reset apply --as-admin ADMIN \
+  --plan-token "$PLAN_TOKEN" --confirm "RESET WALOADER" \
+  --config config/waloader.toml
+```
+
+Apply refuses a live controller. The web workflow uses the same plan and
+authorization but writes a durable request; the foreground supervisor stops
+the UI, releases its controller lease, completes the reset offline, and exits.
+It never replaces its own live database inside a Streamlit rerun.
+
+Before stopping owned child/Caddy processes or switching state, WALoader creates
+and re-verifies a full `factory-reset` backup. Its `protected_until` is based on
+`retention.factory_reset_backup_days` (183 days by default) and normal
+retention cannot delete it early. The database and all reset directories switch
+through a durable journal. On interruption, the next CLI/UI startup restores
+the prior installation unless the fresh database had already passed integrity,
+empty-account/app, and protected-backup verification.
+
+Success leaves a freshly migrated database with durable nonsecret recovery
+metadata and no administrator. Run:
+
+```powershell
+uv run waloader admin bootstrap --username NEW_ADMIN `
+  --email new-admin@example.test --config config/waloader.toml
+```
+
+To undo the reset, stop WALoader and use `restore plan` followed by
+`restore apply PROTECTED_BACKUP --confirm`, then rebuild child environments
+before resume.
+
 ## Diagnostics and audit
 
 Diagnostics include WALoader/Python/platform versions, adapter, SQLite

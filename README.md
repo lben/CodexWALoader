@@ -80,6 +80,7 @@ waloader db migrate [--config PATH]
 waloader db status [--config PATH]
 waloader admin bootstrap --username NAME --email ADDRESS [--password-stdin]
 waloader admin user list|create|update|activate|deactivate|reset-password
+waloader admin factory-reset plan|apply --as-admin ADMIN [--password-stdin]
 waloader settings list|set|clear
 waloader uv preflight [--config PATH]
 waloader app list

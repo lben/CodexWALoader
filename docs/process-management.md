@@ -26,6 +26,13 @@ reconciliation, crash classification/notification, heartbeat renewal, and
 scheduled maintenance.
 Streamlit reruns never create background scheduling threads.
 
+Factory reset uses a separate durable one-time request because the UI process
+cannot safely replace the database it is using. After the UI validates
+reauthentication, plan token, state generation, and exact confirmation, the
+supervisor observes the request, terminates Streamlit, releases the controller
+lease, completes the protected backup and reset offline, then exits. On the
+next start, any `switching` journal is resolved before SQLite is opened.
+
 ## Process identity
 
 WALoader never trusts a PID alone. It records PID, process creation time,

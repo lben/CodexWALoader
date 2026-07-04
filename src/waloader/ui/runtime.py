@@ -24,6 +24,7 @@ from waloader.services.backups import BackupService, RestoreService
 from waloader.services.caddy import CaddyService
 from waloader.services.controller_requests import ControllerRequestService
 from waloader.services.datasets import DatasetService
+from waloader.services.factory_reset import recover_interrupted_factory_reset
 from waloader.services.health import HealthService
 from waloader.services.ports import PortAllocator
 from waloader.services.processes import ProcessManager
@@ -53,6 +54,7 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
     if config_path is None and configured:
         config_path = Path(configured)
     base_config = load_config(config_path)
+    recover_interrupted_factory_reset(base_config)
     ensure_owned_directories(base_config.paths)
     database = Database(base_config.paths.database_path)
     database.migrate()

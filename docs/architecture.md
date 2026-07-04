@@ -62,6 +62,15 @@ transaction while staged files remain rollback-capable. Both clear runtime
 identity, and migration asks the normal port allocator and uv preparation
 adapters for target-specific state.
 
+Factory reset uses another thin client over shared services, not a shell
+deletion routine. A reauthenticated one-time plan is bound to state generation.
+The offline service publishes a protected full archive, stages a newly migrated
+database plus empty mutable directories, and switches them with same-filesystem
+renames. A root-level journal records `switching` versus `committed`; startup
+recovers an interrupted switch before opening SQLite. Backups, static
+configuration, the installed application, and uv cache are outside the reset
+item set.
+
 ## Runtime ownership
 
 `waloader serve` is the normal entry point. The controller holds both a file

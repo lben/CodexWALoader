@@ -23,6 +23,7 @@ from waloader.services.authorization import Principal
 from waloader.services.backups import BackupService
 from waloader.services.caddy import CaddyService
 from waloader.services.deployments import DeploymentResult, DeploymentService
+from waloader.services.factory_reset import FactoryResetService
 from waloader.services.health import HealthService
 from waloader.services.maintenance import AppLifecycleService, MaintenanceService
 from waloader.services.notifications import CrashNotificationService
@@ -67,6 +68,13 @@ class WALoaderSupervisor:
         self.processes = ProcessManager(database, platform)
         self.health = HealthService(self.processes)
         self.caddy = CaddyService(database, config, platform)
+        self.factory_reset = FactoryResetService(
+            database,
+            config,
+            platform,
+            processes=self.processes,
+            caddy=self.caddy,
+        )
         self.audit = AuditRepository(database)
         ports = PortAllocator(database, config.ports, platform)
         self.operations = AppOperationService(
@@ -130,6 +138,11 @@ class WALoaderSupervisor:
                 caddy_started = True
             self._refresh_dynamic_config()
             self.controller.run_once()
+            pending_reset = self.factory_reset.next_pending_request()
+            if pending_reset is not None:
+                self.controller.close()
+                self.factory_reset.complete_request(pending_reset.request_id)
+                return 0
             self._auto_resume()
             ui = self.process_factory(
                 self._ui_command(),
@@ -142,6 +155,13 @@ class WALoaderSupervisor:
                     return returncode
                 self._refresh_dynamic_config()
                 self.controller.run_once()
+                pending_reset = self.factory_reset.next_pending_request()
+                if pending_reset is not None:
+                    _stop_ui(ui, self.config.runtime.stop_timeout_seconds)
+                    ui = None
+                    self.controller.close()
+                    self.factory_reset.complete_request(pending_reset.request_id)
+                    return 0
                 self.sleep(self.config.runtime.command_poll_seconds)
         except KeyboardInterrupt:
             return 130
@@ -428,6 +448,8 @@ class WALoaderSupervisor:
         self.maintenance.config = refreshed
         self.maintenance.backups.config = refreshed
         self.maintenance.apps.config = refreshed
+        self.factory_reset.config = refreshed
+        self.factory_reset.backups.config = refreshed
 
 
 def _payload_bool(command: RuntimeCommand, key: str) -> bool:
