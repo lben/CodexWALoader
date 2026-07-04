@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import cast
+from urllib.parse import urlsplit
 
 from waloader import __version__
 from waloader.config import AppConfig
@@ -43,6 +44,11 @@ from waloader.services.archive_records import (
     read_records,
     record_block,
     write_records,
+)
+from waloader.services.bundles import BundleFile, ParsedBundle
+from waloader.services.dependencies import (
+    DependencyPolicyError,
+    validate_dependencies,
 )
 from waloader.services.ports import PortAllocator
 from waloader.services.slugs import SlugError, generate_slug
@@ -849,6 +855,7 @@ class BackupService:
         if not isinstance(raw_apps, list):
             raise BackupError("backup selected-app declaration is invalid")
         selected_apps: list[str] = []
+        selected_ids: set[int] = set()
         for raw in raw_apps:
             if not isinstance(raw, dict) or set(raw) != {
                 "source_id",
@@ -866,7 +873,9 @@ class BackupService:
                 or source_id <= 0
                 or not isinstance(slug, str)
                 or not isinstance(raw["name"], str)
+                or not str(raw["name"]).strip()
                 or not isinstance(raw["owner_username"], str)
+                or not str(raw["owner_username"]).strip()
                 or not isinstance(raw["deleted"], bool)
             ):
                 raise BackupError("backup selected-app entry has invalid values")
@@ -875,6 +884,9 @@ class BackupService:
                     raise BackupError("backup selected-app slug is not canonical")
             except SlugError as exc:
                 raise BackupError("backup selected-app slug is unsafe") from exc
+            if source_id in selected_ids:
+                raise BackupError("backup selected-app identifiers are not unique")
+            selected_ids.add(source_id)
             selected_apps.append(slug)
         if len({slug.casefold() for slug in selected_apps}) != len(selected_apps):
             raise BackupError("backup selected-app slugs are not unique")
@@ -891,6 +903,49 @@ class BackupService:
             raise BackupError("backup protection timestamp is invalid")
         if purpose is ArchivePurpose.FACTORY_RESET and scope is not ArchiveScope.FULL:
             raise BackupError("factory-reset backup must use full scope")
+        try:
+            selection = (
+                ArchiveSelection(scope, tuple(selected_apps))
+                if scope in {ArchiveScope.APPS, ArchiveScope.APPS_WITH_DATA}
+                else ArchiveSelection(scope)
+            )
+        except ValueError as exc:
+            raise BackupError("backup selection declaration is invalid") from exc
+        included = manifest.get("included")
+        if included != self._included_categories(selection):
+            raise BackupError("backup included-category declaration is invalid")
+        excluded = manifest.get("excluded")
+        if excluded != self._excluded_categories(selection):
+            raise BackupError("backup excluded-category declaration is invalid")
+        prerequisites = manifest.get("external_prerequisites")
+        if not isinstance(prerequisites, list) or not all(
+            isinstance(value, str) and value for value in prerequisites
+        ):
+            raise BackupError("backup external prerequisites are invalid")
+        if len(set(prerequisites)) != len(prerequisites):
+            raise BackupError("backup external prerequisites are not unique")
+        for prerequisite in prerequisites:
+            parsed = urlsplit(prerequisite)
+            if parsed.username is not None or parsed.password is not None:
+                raise BackupError(
+                    "backup external prerequisite contains URL credentials"
+                )
+        migrations = manifest.get("schema_migrations")
+        if not isinstance(migrations, list) or not all(
+            isinstance(value, str) and value for value in migrations
+        ):
+            raise BackupError("backup schema migration list is invalid")
+        if len(set(migrations)) != len(migrations):
+            raise BackupError("backup schema migration list is not unique")
+        for field in ("waloader_version", "platform", "python_version"):
+            value = manifest.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise BackupError(f"backup {field} declaration is invalid")
+        created_at = manifest.get("created_at")
+        if not isinstance(created_at, str) or _parse_time(created_at) is None:
+            raise BackupError("backup creation timestamp is invalid")
+        if _integer(manifest.get("state_generation"), "state generation") < 0:
+            raise BackupError("backup state generation is invalid")
         return {
             "archive_id": archive_id,
             "purpose": purpose,
@@ -1050,14 +1105,26 @@ class RestoreService:
         if free < info.size_bytes * 2:
             raise BackupError("insufficient free space for staged restore")
         selection = _selection_from_info(info)
+        included = manifest.get("included")
+        if not isinstance(included, list) or not all(
+            isinstance(value, str) for value in included
+        ):
+            raise BackupError("backup included-category declaration is invalid")
         conflicts: tuple[ArchiveConflict, ...] = self._duplicate_conflicts(
             info,
             str(manifest["manifest_sha256"]),
         )
         replaced_items: tuple[str, ...]
+        target_paths: tuple[str, ...]
+        id_remapping: tuple[str, ...] = ()
+        unsupported_dependencies: tuple[str, ...] = ()
         if info.scope is ArchiveScope.FULL:
             mode = ArchiveImportMode.FULL_REPLACE
             replaced_items = ("waloader.db", *_STATE_DIRECTORIES)
+            target_paths = tuple(
+                str(self.config.paths.data_dir / item)
+                for item in ("waloader.db", *_STATE_DIRECTORIES)
+            )
         else:
             try:
                 records = read_records(
@@ -1070,17 +1137,75 @@ class RestoreService:
             if info.scope is ArchiveScope.PLATFORM:
                 mode = ArchiveImportMode.PLATFORM_REPLACE
                 replaced_items = ("platform_admin_state",)
+                target_paths = (str(self.config.paths.database_path),)
                 conflicts += self.selective.platform_conflicts(records)
             else:
                 mode = ArchiveImportMode.APP_MERGE
-                replaced_items = tuple(f"app:{slug}" for slug in info.selected_apps)
-                _targets, app_conflicts = self.selective.app_targets(
+                replaced_items = ()
+                targets, app_conflicts = self.selective.app_targets(
                     records,
                     owner_map=owner_map,
                     slug_map=slug_map,
                     name_map=name_map,
                 )
                 conflicts += app_conflicts
+                planned_paths: list[str] = []
+                for target in targets:
+                    planned_paths.append(
+                        str(
+                            (
+                                self.config.paths.deleted_apps_dir
+                                / f"<new-id>-{target.target_slug}"
+                            )
+                            if target.deleted
+                            else self.config.paths.apps_dir / target.target_slug
+                        )
+                    )
+                    if info.includes_app_data:
+                        planned_paths.extend(
+                            (
+                                str(
+                                    self.config.paths.attachments_dir
+                                    / "apps"
+                                    / target.target_slug
+                                ),
+                                str(
+                                    self.config.paths.uploads_dir
+                                    / "apps"
+                                    / target.target_slug
+                                ),
+                            )
+                        )
+                target_paths = tuple(planned_paths)
+                block = record_block(records, "apps")
+                id_remapping = tuple(
+                    f"{table}: source integer IDs -> newly allocated target IDs"
+                    for table in (
+                        "apps",
+                        "app_versions",
+                        "deployments",
+                        "dataset_concepts",
+                        "dataset_versions",
+                        "app_users",
+                        "user_attachments",
+                        "notifications",
+                        "audit_events",
+                    )
+                    if block[table]
+                )
+                unsupported_dependencies = self._unsupported_dependencies(
+                    block,
+                    info.path,
+                )
+                conflicts += tuple(
+                    ArchiveConflict(
+                        "dependency-policy",
+                        dependency,
+                        "unsupported by target",
+                        "adjust-target-policy-or-import-a-compatible-app",
+                    )
+                    for dependency in unsupported_dependencies
+                )
         import_plan = ArchiveImportPlan(
             archive_id=info.archive_id or f"legacy:{info.name}",
             archive_name=info.name,
@@ -1092,6 +1217,10 @@ class RestoreService:
             replaced_items=replaced_items,
             conflicts=conflicts,
             external_prerequisites=tuple(prerequisites),
+            included_categories=tuple(included),
+            target_paths=target_paths,
+            id_remapping=id_remapping,
+            unsupported_dependencies=unsupported_dependencies,
         )
         return RestorePlan(
             backup=info,
@@ -1253,6 +1382,7 @@ class RestoreService:
                         port_allocator.reserve(app_id)
                 if prepare_full is not None:
                     prepare_full()
+                self._verify_full_import(plan)
                 if (
                     plan.backup.archive_id
                     and plan.backup.purpose is ArchivePurpose.MIGRATION
@@ -1271,6 +1401,147 @@ class RestoreService:
             shutil.rmtree(stage, ignore_errors=True)
             shutil.rmtree(rollback, ignore_errors=True)
         return plan
+
+    def _unsupported_dependencies(
+        self,
+        block: Mapping[str, list[dict[str, object]]],
+        archive_path: Path,
+    ) -> tuple[str, ...]:
+        with self.database.connect() as connection:
+            approved = frozenset(
+                str(row["normalized_name"])
+                for row in connection.execute(
+                    "SELECT normalized_name FROM dependency_approvals"
+                )
+            )
+        failures: list[str] = []
+        apps = {
+            _integer(row["id"], "app id"): str(row["slug"]) for row in block["apps"]
+        }
+        for row in block["app_versions"]:
+            source_path = _archive_record_path(
+                row["source_relative_path"],
+                "version source",
+            )
+            source_dir = archive_path / "state" / Path(*source_path.parts)
+            try:
+                files: list[BundleFile] = []
+                for filename in ("pyproject.toml", "uv.lock"):
+                    path = source_dir / filename
+                    if not path.exists():
+                        continue
+                    if not path.is_file() or path.is_symlink():
+                        raise DependencyPolicyError(f"{filename} is not a regular file")
+                    content = path.read_text(encoding="utf-8")
+                    files.append(
+                        BundleFile(
+                            path=filename,
+                            content=content,
+                            sha256=_sha256(path),
+                            size_bytes=path.stat().st_size,
+                        )
+                    )
+                bundle = ParsedBundle(
+                    format_version=1,
+                    entrypoint="",
+                    files=tuple(files),
+                    attachment_declarations=(),
+                    upload_sha256="",
+                    original=b"",
+                )
+                validate_dependencies(
+                    bundle,
+                    self.config.dependencies_policy,
+                    approved_names=approved,
+                )
+            except (OSError, UnicodeError, DependencyPolicyError) as exc:
+                failures.append(
+                    f"{apps.get(_integer(row['app_id'], 'app id'), 'unknown')}"
+                    f"/version-{row['version_number']}: {exc}"
+                )
+        return tuple(failures)
+
+    def _verify_full_import(self, plan: RestorePlan) -> None:
+        manifest = _read_manifest(plan.backup.path)
+        files = manifest.get("files")
+        if not isinstance(files, dict):
+            raise BackupError("backup file manifest is invalid")
+        declared_state_files = {
+            relative
+            for relative in files
+            if isinstance(relative, str)
+            and relative.startswith(
+                tuple(f"state/{directory}/" for directory in _STATE_DIRECTORIES)
+            )
+        }
+        actual_state_files: set[str] = set()
+        for directory in _STATE_DIRECTORIES:
+            root = self.config.paths.data_dir / directory
+            for item in root.rglob("*"):
+                relative = item.relative_to(root)
+                if (
+                    directory in {"apps", "deleted-apps"}
+                    and len(relative.parts) >= 2
+                    and relative.parts[1] == "runtime"
+                ):
+                    continue
+                if item.is_symlink():
+                    raise BackupError(
+                        "final restore verification found a state symlink"
+                    )
+                if item.is_file():
+                    actual_state_files.add(
+                        PurePosixPath("state", directory, *relative.parts).as_posix()
+                    )
+        if actual_state_files != declared_state_files:
+            raise BackupError("final restore file-set verification failed")
+        for relative, metadata in files.items():
+            if (
+                not isinstance(relative, str)
+                or not isinstance(metadata, dict)
+                or not relative.startswith(
+                    (
+                        "state/apps/",
+                        "state/attachments/",
+                        "state/uploads/",
+                        "state/deleted-apps/",
+                    )
+                )
+            ):
+                continue
+            target = self.config.paths.data_dir / Path(
+                *PurePosixPath(relative).parts[1:]
+            )
+            if (
+                not target.is_file()
+                or target.is_symlink()
+                or target.stat().st_size
+                != _integer(metadata.get("size_bytes"), "file size")
+                or _sha256(target) != metadata.get("sha256")
+            ):
+                raise BackupError(f"final restore file verification failed: {relative}")
+        with self.database.connect() as connection:
+            foreign_keys = connection.execute("PRAGMA foreign_key_check").fetchall()
+            invalid_runtime = int(
+                connection.execute(
+                    """
+                    SELECT COUNT(*) FROM runtime_processes
+                    WHERE pid IS NOT NULL
+                       OR observed_state NOT IN ('stopped', 'deleted')
+                    """
+                ).fetchone()[0]
+            )
+            invalid_owners = int(
+                connection.execute(
+                    """
+                    SELECT COUNT(*) FROM apps AS a
+                    LEFT JOIN users AS u ON u.id = a.owner_id
+                    WHERE u.id IS NULL
+                    """
+                ).fetchone()[0]
+            )
+        if foreign_keys or invalid_runtime or invalid_owners:
+            raise BackupError("final restore relationship verification failed")
 
     def _duplicate_conflicts(
         self,

@@ -542,15 +542,7 @@ def _backups(
         except Exception as exc:
             show_error(exc)
         else:
-            st.json(
-                {
-                    "backup": plan.backup.name,
-                    "target_data_dir": str(plan.target_data_dir),
-                    "safety_backup_required": plan.safety_backup_required,
-                    "external_prerequisites": list(plan.external_prerequisites),
-                    "replaced_items": list(plan.replaced_items),
-                }
-            )
+            st.json(_restore_preview(plan))
             st.warning(
                 "Restore application is intentionally offline-only. Stop "
                 "`waloader serve`, then run the confirmed CLI restore command."
@@ -896,6 +888,20 @@ def _restore_preview(plan: RestorePlan) -> dict[str, object]:
         "safety_backup_required": plan.safety_backup_required,
         "external_prerequisites": list(plan.external_prerequisites),
         "replaced_items": list(plan.replaced_items),
+        "included_categories": (
+            list(import_plan.included_categories) if import_plan is not None else []
+        ),
+        "target_paths": (
+            list(import_plan.target_paths) if import_plan is not None else []
+        ),
+        "id_remapping": (
+            list(import_plan.id_remapping) if import_plan is not None else []
+        ),
+        "unsupported_dependencies": (
+            list(import_plan.unsupported_dependencies)
+            if import_plan is not None
+            else []
+        ),
         "applicable": import_plan.applicable if import_plan is not None else True,
         "conflicts": (
             [

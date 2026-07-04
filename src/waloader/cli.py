@@ -333,6 +333,7 @@ def _parser() -> argparse.ArgumentParser:
     _operator_arguments(export_apps)
     export_apps.add_argument("--name")
     export_apps.add_argument("--app", action="append", default=[])
+    export_apps.add_argument("--app-id", action="append", default=[], type=int)
     export_apps.add_argument("--all-apps", action="store_true")
     export_apps.add_argument("--include-data", action="store_true")
     for name in ("verify", "plan", "import"):
@@ -689,6 +690,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     migration_result = migrations.export_apps(
                         principal,
                         app_slugs=args.app,
+                        app_ids=args.app_id,
                         all_apps=args.all_apps,
                         include_data=args.include_data,
                         name=args.name,
@@ -1131,6 +1133,10 @@ def _import_plan_json(plan: ArchiveImportPlan) -> dict[str, object]:
         "required_bytes": plan.required_bytes,
         "replaced_items": list(plan.replaced_items),
         "external_prerequisites": list(plan.external_prerequisites),
+        "included_categories": list(plan.included_categories),
+        "target_paths": list(plan.target_paths),
+        "id_remapping": list(plan.id_remapping),
+        "unsupported_dependencies": list(plan.unsupported_dependencies),
         "applicable": plan.applicable,
         "conflicts": [
             {

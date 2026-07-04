@@ -35,10 +35,20 @@ Release evidence must also include:
 3. empty-database migration with no pending scripts;
 4. bundle conformance suite;
 5. deployment success/failure/rollback suite;
-6. backup recovery and injected restore-rollback drill;
-7. local Streamlit startup and rendered critical browser flows;
-8. example/config/docs consistency and secret/private-access scan;
-9. native checks on every available host.
+6. format-v1 and format-v2 archive compatibility;
+7. full, platform, definition-only, and with-data recovery drills;
+8. whole-installation and selected-app cross-root migration, including
+   ID/owner/path remapping and final-verification rollback;
+9. factory-reset success, protected-backup recovery, authorization, backup,
+   process, and switch-failure drills;
+10. local Streamlit startup and rendered desktop/mobile admin recovery flows;
+11. example/config/docs/CLI consistency and secret/private-access scan; and
+12. native checks on every available host.
+
+The release is not green unless `migration app export --help` documents both
+`--app` and `--app-id`, restore/migration plans expose included categories,
+target paths, ID remapping, dependency incompatibilities, and replacements,
+and `admin factory-reset --help` exposes plan/apply without a password option.
 
 ## Native smoke commands
 
@@ -47,6 +57,8 @@ Windows PowerShell:
 ```powershell
 uv sync --locked --group dev
 uv run pytest tests/test_platform.py tests/test_paths.py tests/test_startup.py
+uv run pytest tests/test_scoped_backups.py tests/test_migrations.py `
+  tests/test_factory_reset.py
 uv run waloader config validate --config config/waloader.toml
 uv run waloader db migrate --config config/waloader.toml
 uv run waloader startup generate --target windows `
@@ -59,6 +71,8 @@ Red Hat/Linux bash:
 ```bash
 uv sync --locked --group dev
 uv run pytest tests/test_platform.py tests/test_paths.py tests/test_startup.py
+uv run pytest tests/test_scoped_backups.py tests/test_migrations.py \
+  tests/test_factory_reset.py
 uv run waloader config validate --config config/waloader.toml
 uv run waloader db migrate --config config/waloader.toml
 uv run waloader startup generate --target systemd \

@@ -83,16 +83,18 @@ class MigrationService:
         principal: Principal,
         *,
         app_slugs: Sequence[str] = (),
+        app_ids: Sequence[int] = (),
         all_apps: bool = False,
         include_data: bool = False,
         name: str | None = None,
     ) -> BackupInfo:
         self.authorization.require_admin(principal)
         scope = ArchiveScope.APPS_WITH_DATA if include_data else ArchiveScope.APPS
+        resolved_slugs = self._resolve_app_ids(app_ids)
         try:
             selection = ArchiveSelection(
                 scope,
-                tuple(app_slugs),
+                (*app_slugs, *resolved_slugs),
                 all_apps=all_apps,
             )
         except ValueError as exc:
@@ -104,6 +106,28 @@ class MigrationService:
         )
         self._audit(principal, "migration.apps.export", info)
         return info
+
+    def _resolve_app_ids(self, app_ids: Sequence[int]) -> tuple[str, ...]:
+        if not app_ids:
+            return ()
+        if any(
+            not isinstance(app_id, int) or isinstance(app_id, bool) or app_id <= 0
+            for app_id in app_ids
+        ):
+            raise MigrationError("app IDs must be positive integers")
+        if len(set(app_ids)) != len(app_ids):
+            raise MigrationError("app IDs must be unique")
+        placeholders = ",".join("?" for _value in app_ids)
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                f"SELECT id, slug FROM apps WHERE id IN ({placeholders})",
+                tuple(app_ids),
+            ).fetchall()
+        by_id = {int(row["id"]): str(row["slug"]) for row in rows}
+        missing = [str(app_id) for app_id in app_ids if app_id not in by_id]
+        if missing:
+            raise MigrationError(f"unknown app ID: {', '.join(missing)}")
+        return tuple(by_id[app_id] for app_id in app_ids)
 
     def verify_installation(
         self,

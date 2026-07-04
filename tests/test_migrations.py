@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -14,6 +15,7 @@ from waloader.domain import Role
 from waloader.paths import ensure_owned_directories
 from waloader.platform import PlatformAdapter
 from waloader.services.authorization import Principal
+from waloader.services.backups import BackupError, RestoreService
 from waloader.services.migrations import MigrationError, MigrationService
 from waloader.services.ports import PortAllocator
 from waloader.services.uv import PreparedEnvironment, UvError, UvService
@@ -120,6 +122,86 @@ def _service(
     )
 
 
+def test_child_app_export_accepts_stable_source_id_and_rejects_unknown_id(
+    tmp_path: Path,
+) -> None:
+    database, config, app_id = representative_state(tmp_path)
+    admin = _admin(database, "source-admin")
+    service = _service(database, config)
+
+    archive = service.export_apps(
+        admin,
+        app_ids=(app_id,),
+        name="selected-by-id",
+    )
+
+    assert archive.selected_apps == ("sample",)
+    with pytest.raises(MigrationError, match="unknown app ID"):
+        service.export_apps(admin, app_ids=(app_id + 10_000,))
+
+
+def test_app_migration_plan_reports_target_dependency_policy_conflicts(
+    tmp_path: Path,
+) -> None:
+    source_database, source_config, _app_id = representative_state(tmp_path / "source")
+    source_dir = source_config.paths.apps_dir / "sample/versions/000001/source"
+    (source_dir / "pyproject.toml").write_text(
+        "[project]\nname = 'sample'\nversion = '0.1.0'\n"
+        "dependencies = ['requests>=2']\n",
+        encoding="utf-8",
+    )
+    source_admin = _admin(source_database, "source-admin")
+    archive = _service(source_database, source_config).export_apps(
+        source_admin,
+        app_slugs=("sample",),
+        name="dependency-policy",
+    )
+    target_database, target_config, target_admin, _owner_id = _target(tmp_path)
+    target_config = replace(
+        target_config,
+        dependencies_policy=replace(
+            target_config.dependencies_policy,
+            require_admin_approval_for_new_dependencies=True,
+        ),
+    )
+    shutil.copytree(
+        archive.path,
+        target_config.paths.backups_dir / archive.name,
+    )
+    service = _service(target_database, target_config)
+
+    blocked = service.plan_apps(
+        target_admin,
+        archive.name,
+        owner_map={"owner": "target-owner"},
+    )
+    assert blocked.import_plan is not None
+    assert blocked.import_plan.unsupported_dependencies == (
+        "sample/version-1: dependency requires admin approval: requests",
+    )
+    assert {item.kind for item in blocked.import_plan.conflicts} == {
+        "dependency-policy"
+    }
+
+    with target_database.transaction(immediate=True) as connection:
+        connection.execute(
+            """
+            INSERT INTO dependency_approvals(
+                normalized_name, approved_by, approved_at
+            ) VALUES ('requests', ?, '2026-07-03T00:00:00Z')
+            """,
+            (target_admin.user_id,),
+        )
+    allowed = service.plan_apps(
+        target_admin,
+        archive.name,
+        owner_map={"owner": "target-owner"},
+    )
+    assert allowed.import_plan is not None
+    assert allowed.import_plan.applicable
+    assert allowed.import_plan.unsupported_dependencies == ()
+
+
 def test_child_app_migration_remaps_ids_allocates_port_and_preserves_roots(
     tmp_path: Path,
 ) -> None:
@@ -176,6 +258,11 @@ def test_child_app_migration_remaps_ids_allocates_port_and_preserves_roots(
     )
     assert plan.import_plan is not None
     assert plan.import_plan.applicable
+    assert plan.import_plan.replaced_items == ()
+    assert "app_definitions" in plan.import_plan.included_categories
+    assert any("apps/sample" in item for item in plan.import_plan.target_paths)
+    assert any(item.startswith("apps: ") for item in plan.import_plan.id_remapping)
+    assert plan.import_plan.unsupported_dependencies == ()
     target.import_apps(
         target_admin,
         archive.name,
@@ -233,6 +320,59 @@ def test_child_app_migration_remaps_ids_allocates_port_and_preserves_roots(
             confirmed=True,
             owner_map={"owner": "target-owner"},
         )
+
+
+def test_app_migration_final_verification_failure_rolls_back(
+    tmp_path: Path,
+) -> None:
+    source_database, source_config, _source_app_id = representative_state(
+        tmp_path / "source"
+    )
+    source_admin = _admin(source_database, "source-admin")
+    archive = _service(source_database, source_config).export_apps(
+        source_admin,
+        app_slugs=("sample",),
+        name="final-verification-failure",
+    )
+    target_database, target_config, target_admin, _owner_id = _target(tmp_path)
+    shutil.copytree(
+        archive.path,
+        target_config.paths.backups_dir / archive.name,
+    )
+
+    def corrupt_after_publish(path: str) -> None:
+        if path.endswith("/apps/sample"):
+            (
+                target_config.paths.apps_dir / "sample/versions/000001/source/app.py"
+            ).write_text("corrupted\n", encoding="utf-8")
+
+    restores = RestoreService(
+        target_database,
+        target_config,
+        after_switch=corrupt_after_publish,
+    )
+    service = MigrationService(
+        target_database,
+        target_config,
+        MigrationPlatform(),
+        sdk_project_dir=Path("sdk"),
+        restores=restores,
+    )
+    with pytest.raises(BackupError, match="final import file verification"):
+        service.import_apps(
+            target_admin,
+            archive.name,
+            confirmed=True,
+            owner_map={"owner": "target-owner"},
+        )
+
+    with target_database.connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM apps").fetchone()[0] == 0
+        assert (
+            connection.execute("SELECT COUNT(*) FROM archive_imports").fetchone()[0]
+            == 0
+        )
+    assert not (target_config.paths.apps_dir / "sample").exists()
 
 
 def test_app_migration_preparation_failure_rolls_back_database_files_and_port(

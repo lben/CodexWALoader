@@ -60,7 +60,10 @@ creating a second format. Full import checkpoints SQLite before switching its
 main file; selective import remaps IDs and paths inside one database
 transaction while staged files remain rollback-capable. Both clear runtime
 identity, and migration asks the normal port allocator and uv preparation
-adapters for target-specific state.
+adapters for target-specific state. Before commit, imports independently
+re-hash published archive files and verify foreign keys, ownership, remapped
+record files, and stopped runtime state; a final-verification failure follows
+the same database/filesystem rollback path as an earlier switch failure.
 
 Factory reset uses another thin client over shared services, not a shell
 deletion routine. A reauthenticated one-time plan is bound to state generation.

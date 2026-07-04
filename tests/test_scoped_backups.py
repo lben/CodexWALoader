@@ -127,6 +127,15 @@ def test_scoped_archives_contain_exact_logical_categories(tmp_path: Path) -> Non
     ).is_file()
     assert not (with_data.path / "state/apps/other-app").exists()
 
+    selected_apps = backups.create(
+        name="selected-app-definitions",
+        selection=ArchiveSelection(
+            ArchiveScope.APPS,
+            ("sample", "other-app"),
+        ),
+    )
+    assert set(selected_apps.selected_apps) == {"sample", "other-app"}
+
     all_apps = backups.create(
         name="all-app-definitions",
         selection=ArchiveSelection(ArchiveScope.APPS, all_apps=True),

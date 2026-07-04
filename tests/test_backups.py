@@ -203,7 +203,10 @@ def test_recovery_drill_restores_database_files_and_desired_state(
         target_config.paths.backups_dir / "baseline",
     )
     target_backups = BackupService(target_database, target_config)
-    plan = RestoreService(target_database, target_config).apply(
+    restore = RestoreService(target_database, target_config)
+    preview = restore.plan("baseline")
+    assert preview.external_prerequisites == (str(tmp_path / "private" / "uv.toml"),)
+    plan = restore.apply(
         "baseline",
         confirmed=True,
     )

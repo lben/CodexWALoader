@@ -50,6 +50,10 @@ the current environment, installs the packaged SDK, and runs child tests before
 committing the import. A preparation failure rolls back the imported files,
 IDs, relationships, and reservation.
 
+Preparation does not modify immutable imported sources. WALoader performs a
+final source/file hash, ownership, foreign-key, and runtime-state verification
+after preparation and before commit; failure rolls back the entire import.
+
 Without `--prepare`, versions are marked `preparation_required` and remain
 stopped. They must be redeployed before resume; WALoader never falls back to a
 source-host environment or `PYTHONPATH`. Private uv/index/certificate

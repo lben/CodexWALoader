@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -653,6 +654,13 @@ class SelectiveArchiveImporter:
                             after_switch,
                         )
                 requested_by = targets[0].target_owner_id if targets else None
+                self._verify_imported_apps(
+                    connection,
+                    archive_path=archive_path,
+                    block=block,
+                    targets=targets,
+                    target_app_ids=app_ids,
+                )
                 self._record_import(
                     connection,
                     archive_id=archive_id,
@@ -670,6 +678,160 @@ class SelectiveArchiveImporter:
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         return tuple(target.target_slug for target in targets)
+
+    def _verify_imported_apps(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        archive_path: Path,
+        block: Mapping[str, list[dict[str, object]]],
+        targets: tuple[AppTarget, ...],
+        target_app_ids: Mapping[int, int],
+    ) -> None:
+        if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise ArchiveImportError("final import relationship verification failed")
+        for target in targets:
+            target_app_id = target_app_ids[target.source_id]
+            row = connection.execute(
+                """
+                SELECT owner_id, slug, name, observed_state
+                FROM apps WHERE id = ?
+                """,
+                (target_app_id,),
+            ).fetchone()
+            expected_state = "deleted" if target.deleted else "stopped"
+            if (
+                row is None
+                or int(row["owner_id"]) != target.target_owner_id
+                or str(row["slug"]) != target.target_slug
+                or str(row["name"]) != target.target_name
+                or str(row["observed_state"]) != expected_state
+            ):
+                raise ArchiveImportError("final import ownership verification failed")
+            destination = (
+                self.config.paths.deleted_apps_dir
+                / f"{target_app_id}-{target.target_slug}"
+                if target.deleted
+                else self.config.paths.apps_dir / target.target_slug
+            )
+            _verify_tree(
+                archive_path / "state" / "apps" / target.source_slug,
+                destination,
+                allow_runtime=not target.deleted,
+            )
+            upload_source = (
+                archive_path / "state" / "uploads" / "apps" / target.source_slug
+            )
+            upload_target = self.config.paths.uploads_dir / "apps" / target.target_slug
+            if upload_source.exists():
+                _verify_tree(upload_source, upload_target)
+            elif upload_target.exists():
+                raise ArchiveImportError(
+                    "final import upload verification found unexpected files"
+                )
+            self._verify_imported_record_files(
+                connection,
+                target_app_id=target_app_id,
+                target_slug=target.target_slug,
+                app_destination=destination,
+                deleted=target.deleted,
+            )
+
+    def _verify_imported_record_files(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        target_app_id: int,
+        target_slug: str,
+        app_destination: Path,
+        deleted: bool,
+    ) -> None:
+        dataset_rows = connection.execute(
+            """
+            SELECT dv.relative_path, dv.size_bytes, dv.sha256
+            FROM dataset_versions AS dv
+            JOIN dataset_concepts AS dc ON dc.id = dv.concept_id
+            WHERE dc.app_id = ?
+            """,
+            (target_app_id,),
+        ).fetchall()
+        user_ids = {
+            int(row["id"])
+            for row in connection.execute(
+                "SELECT id FROM app_users WHERE app_id = ?",
+                (target_app_id,),
+            )
+        }
+        attachment_rows = connection.execute(
+            """
+            SELECT ua.relative_path, ua.size_bytes, ua.sha256
+            FROM user_attachments AS ua
+            JOIN app_users AS au ON au.id = ua.app_user_id
+            WHERE au.app_id = ?
+            """,
+            (target_app_id,),
+        ).fetchall()
+        for row in dataset_rows:
+            try:
+                relative = normalize_relative_path(str(row["relative_path"]))
+            except PathSafetyError as exc:
+                raise ArchiveImportError("final import record path is unsafe") from exc
+            parts = PurePosixPath(relative).parts
+            file_path = (
+                app_destination / Path(*parts[2:])
+                if deleted and parts[:2] == ("apps", target_slug)
+                else self.config.paths.data_dir / Path(*parts)
+            )
+            if (
+                not file_path.is_file()
+                or file_path.is_symlink()
+                or file_path.stat().st_size != int(row["size_bytes"])
+                or _sha256(file_path) != str(row["sha256"])
+            ):
+                raise ArchiveImportError("final import record file verification failed")
+        for row in attachment_rows:
+            try:
+                relative = normalize_relative_path(str(row["relative_path"]))
+            except PathSafetyError as exc:
+                raise ArchiveImportError("final import record path is unsafe") from exc
+            file_path = self.config.paths.data_dir / Path(
+                *PurePosixPath(relative).parts
+            )
+            if (
+                not file_path.is_file()
+                or file_path.is_symlink()
+                or file_path.stat().st_size != int(row["size_bytes"])
+                or _sha256(file_path) != str(row["sha256"])
+            ):
+                raise ArchiveImportError("final import record file verification failed")
+        attachment_root = (
+            self.config.paths.attachments_dir / "apps" / target_slug / "users"
+        )
+        actual_attachments = (
+            {
+                item.relative_to(self.config.paths.data_dir).as_posix()
+                for item in attachment_root.rglob("*")
+                if item.is_file()
+            }
+            if attachment_root.exists()
+            else set()
+        )
+        declared_attachments = {str(row["relative_path"]) for row in attachment_rows}
+        if actual_attachments != declared_attachments:
+            raise ArchiveImportError("final import attachment-set verification failed")
+        if any(
+            int(row["app_user_id"]) not in user_ids
+            for row in connection.execute(
+                """
+                SELECT ua.app_user_id
+                FROM user_attachments AS ua
+                JOIN app_users AS au ON au.id = ua.app_user_id
+                WHERE au.app_id = ?
+                """,
+                (target_app_id,),
+            )
+        ):
+            raise ArchiveImportError("final import attachment ownership is invalid")
 
     @staticmethod
     def _source_app(
@@ -1083,6 +1245,56 @@ def _copy_tree(source: Path, destination: Path) -> None:
             shutil.copy2(item, target)
         else:
             raise ArchiveImportError("archive contains a special filesystem entry")
+
+
+def _verify_tree(
+    source: Path,
+    destination: Path,
+    *,
+    allow_runtime: bool = False,
+) -> None:
+    if (
+        not source.is_dir()
+        or source.is_symlink()
+        or not destination.is_dir()
+        or destination.is_symlink()
+    ):
+        raise ArchiveImportError("final import directory verification failed")
+    expected = {
+        item.relative_to(source).as_posix(): item
+        for item in source.rglob("*")
+        if item.is_file()
+    }
+    actual = {
+        item.relative_to(destination).as_posix(): item
+        for item in destination.rglob("*")
+        if item.is_file()
+        and not (
+            allow_runtime
+            and item.relative_to(destination).parts
+            and item.relative_to(destination).parts[0] == "runtime"
+        )
+    }
+    if set(expected) != set(actual):
+        raise ArchiveImportError("final import file-set verification failed")
+    for relative, source_file in expected.items():
+        target_file = actual[relative]
+        if (
+            target_file.is_symlink()
+            or target_file.stat().st_size != source_file.stat().st_size
+            or _sha256(target_file) != _sha256(source_file)
+        ):
+            raise ArchiveImportError(
+                f"final import file verification failed: {relative}"
+            )
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _replace_slug_path(

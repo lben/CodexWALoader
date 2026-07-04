@@ -81,7 +81,8 @@ app-with-data archives; inspect scope, selected apps, validity, size,
 generation, purpose, and protection; re-verify checksums and SQLite/logical
 integrity; and produce a restore/import plan with external prerequisites,
 conflicts, and replaced items. CLI app selection uses repeatable `--app` or
-`--all-apps`; see `backup-restore.md` for the exact scope table and mapping
+`--all-apps`; migration export also accepts repeatable source-local
+`--app-id`. See `backup-restore.md` for the exact scope table and mapping
 commands.
 
 The Backups tab exposes the same four scopes. App scopes require an explicit
@@ -95,6 +96,10 @@ owner/slug/name mappings, replacements, and conflicts. Import remains
 offline-only because even an app merge requires a stopped controller under the
 archive transaction contract. The UI provides the exact next-step command and
 does not spawn a CLI subprocess.
+
+An applicable app plan also lists included categories, target paths, tables
+whose IDs are remapped, and target dependency-policy incompatibilities. App
+imports never list replacements; an occupied target is a blocking conflict.
 
 Applying a restore is intentionally unavailable from the running web process:
 the controller and child apps must be stopped. After reviewing the UI plan,

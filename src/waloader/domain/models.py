@@ -130,6 +130,10 @@ class ArchiveImportPlan:
     replaced_items: tuple[str, ...]
     conflicts: tuple[ArchiveConflict, ...]
     external_prerequisites: tuple[str, ...]
+    included_categories: tuple[str, ...] = ()
+    target_paths: tuple[str, ...] = ()
+    id_remapping: tuple[str, ...] = ()
+    unsupported_dependencies: tuple[str, ...] = ()
 
     @property
     def applicable(self) -> bool:

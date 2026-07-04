@@ -448,6 +448,12 @@ def test_child_app_migration_cli_export_verify_plan_and_import(
         "--config",
         str(source_config),
     ]
+    with source_database.connect() as connection:
+        source_app_id = int(
+            connection.execute("SELECT id FROM apps WHERE slug = 'sample'").fetchone()[
+                0
+            ]
+        )
     assert (
         main(
             [
@@ -456,8 +462,8 @@ def test_child_app_migration_cli_export_verify_plan_and_import(
                 "export",
                 "--name",
                 "cli-app-migration",
-                "--app",
-                "sample",
+                "--app-id",
+                str(source_app_id),
                 *source_args,
             ]
         )

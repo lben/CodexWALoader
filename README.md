@@ -94,7 +94,7 @@ waloader caddy generate|validate|start|status|reload|stop
 waloader backup create|list|verify [--scope full|platform|apps|apps-with-data]
 waloader restore plan|verify|apply [--owner-map/--slug-map/--name-map]
 waloader migration installation export|verify|plan|import
-waloader migration app export|verify|plan|import [--include-data]
+waloader migration app export|verify|plan|import [--app SLUG|--app-id ID] [--include-data]
 waloader cleanup run --as-admin ADMIN
 waloader startup generate [--target current|all|systemd|windows|launchd]
 ```

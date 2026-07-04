@@ -133,6 +133,9 @@ def test_v2_manifest_metadata_contract_is_strict(tmp_path: Path) -> None:
     bad_descriptor = copy.deepcopy(base)
     bad_descriptor["selected_apps"][0]["source_id"] = 0
     cases.append((bad_descriptor, "invalid values"))
+    blank_owner = copy.deepcopy(base)
+    blank_owner["selected_apps"][0]["owner_username"] = ""
+    cases.append((blank_owner, "invalid values"))
     duplicates = copy.deepcopy(base)
     duplicates["selected_apps"].append(copy.deepcopy(duplicates["selected_apps"][0]))
     cases.append((duplicates, "not unique"))
@@ -145,6 +148,29 @@ def test_v2_manifest_metadata_contract_is_strict(tmp_path: Path) -> None:
     bad_factory["includes_app_data"] = False
     bad_factory["selected_apps"] = []
     cases.append((bad_factory, "must use full"))
+    bad_included = copy.deepcopy(base)
+    bad_included["included"] = ["sqlite"]
+    cases.append((bad_included, "included-category"))
+    bad_excluded = copy.deepcopy(base)
+    bad_excluded["excluded"] = []
+    cases.append((bad_excluded, "excluded-category"))
+    bad_prerequisites = copy.deepcopy(base)
+    bad_prerequisites["external_prerequisites"] = [
+        "https://operator:secret@example.test/uv.toml"
+    ]
+    cases.append((bad_prerequisites, "URL credentials"))
+    bad_migrations = copy.deepcopy(base)
+    bad_migrations["schema_migrations"] = ["001_initial.sql", "001_initial.sql"]
+    cases.append((bad_migrations, "not unique"))
+    bad_created = copy.deepcopy(base)
+    bad_created["created_at"] = "not-a-time"
+    cases.append((bad_created, "creation timestamp"))
+    bad_generation = copy.deepcopy(base)
+    bad_generation["state_generation"] = -1
+    cases.append((bad_generation, "state generation"))
+    bad_platform = copy.deepcopy(base)
+    bad_platform["platform"] = ""
+    cases.append((bad_platform, "platform declaration"))
 
     for manifest, message in cases:
         with pytest.raises(BackupError, match=message):

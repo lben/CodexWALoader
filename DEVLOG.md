@@ -606,3 +606,38 @@ This file is append-only. New entries are added at the end.
 - Private-path review: no repository `private/` content was enumerated or read.
 - Next action: complete the G002 audit, packaging and native-available recovery
   gates, then run rendered desktop/mobile/accessibility browser verification.
+
+## 2026-07-03 — G002 Stage 5: release hardening and completion
+
+- Contract audit: Tightened format-v2 verification for selected-app identities,
+  included/excluded categories, migrations, versions/platform/time, opaque
+  prerequisites, and credential-bearing URLs while preserving format-v1
+  compatibility.
+- Plan/import hardening: Plans now report categories, target paths, ID
+  remapping, dependency-policy incompatibilities, and truthful replacement
+  behavior. Migration export accepts source-local `--app-id`. Selective and
+  full imports independently verify published hashes, database relationships,
+  ownership, record files, and stopped runtime state before commit.
+- Failure evidence: Added a post-publish corruption drill proving final
+  verification rolls back database rows, files, and reservations. Retained-app
+  physical paths receive the same verification. Target dependency conflicts,
+  app-ID selection, missing prerequisite reporting, and strict manifest
+  metadata are covered.
+- Documentation: Updated operator/admin/architecture/deployment/
+  troubleshooting/release material, PowerShell and bash workflows, CLI help,
+  final evidence, and current progress.
+- Validation:
+  - Formatting, lint, strict typing, lock check, docs/config/CLI consistency,
+    fresh and G001 schema upgrades, old/new/scoped archives, cross-root
+    migrations, factory-reset/recovery, and native-available checks passed.
+  - Full safe suite: 251 passed, 1 optional integration skipped, 1
+    sandbox-denied socket test deselected, 85.20% coverage.
+  - WALoader/SDK wheel and sdist builds, artifact-content inspection, clean
+    imports, and installed-wheel migration through 008 passed.
+- External evidence: Streamlit startup at the authorized loopback URL was
+  attempted, but sandbox socket binding was denied; the in-app browser also
+  rejected its local-site permission. No alternate browser route was used.
+  Windows 11, Red Hat, and corporate-index uv checks remain external. The
+  complete 14-workflow Streamlit AppTest suite is green.
+- Private-path review: repository `private/` contents were neither enumerated
+  nor read. No known severity-1 or severity-2 defect remains.

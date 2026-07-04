@@ -87,6 +87,12 @@ visible but does not immediately fail the app.
 - If `--prepare` reports uv/index/certificate failure, provision the opaque
   private prerequisite on the target and retry. The failed import leaves no
   partial app, environment, or port reservation.
+- A `dependency-policy` plan conflict names the source app/version and target
+  rule. Approve the dependency or align target policy; do not bypass the plan.
+- `final import file verification failed` means a published immutable file no
+  longer matches the verified archive. The transaction removes the imported
+  rows, files, and ports; preserve the archive and inspect storage before
+  retrying.
 - `duplicate-import` is intentional idempotency protection. Export a new
   archive rather than editing an existing manifest.
 

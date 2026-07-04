@@ -117,6 +117,15 @@ never trust source ports or process identities. Environments are not copied.
 Retained apps remain retained. Database IDs and attachment paths are remapped
 while hashes and immutable app artifacts remain unchanged.
 
+The structured plan reports included categories, every planned target path,
+the tables whose integer IDs will be newly allocated, unsupported target
+dependency-policy findings, required bytes, prerequisites, conflicts, and the
+objects to be replaced. App merge plans report no replacements: they reject
+existing names, slugs, notification identities, and paths instead of
+overwriting them. Platform restore is replacement-only, so target username or
+email collisions are removed with the rest of the stopped, app-empty platform
+state rather than silently merged.
+
 State is copied to a staging directory, older schemas are migrated, recorded
 PIDs/controller leases are removed, and observed app state is reset to
 `stopped`. Desired state is preserved. With the default
@@ -127,8 +136,10 @@ The database, apps, attachments, uploads, and deleted-app archives are switched
 using same-filesystem renames under the maintenance lock. Because common
 filesystems do not offer one transaction spanning several directories, WALoader
 keeps every prior item in a rollback directory until all replacements and the
-restored integrity check succeed. Any exception moves the prior installation
-back. The pre-restore backup remains the final manual recovery point.
+restored integrity, relationship, ownership, and published-file hash checks
+succeed. Selective imports perform those final checks before their database
+transaction commits. Any exception moves the prior installation back. The
+pre-restore backup remains the final manual recovery point.
 
 ## Portable migration
 
@@ -187,10 +198,14 @@ uv run waloader migration installation import MOVE-ALL --confirm --prepare \
 For selected apps, omit `--include-data` for definitions only, or add it for
 datasets, app users/observations, evidence, and app-scoped uploads:
 
+Each source selector may be a repeatable stable `--app SLUG` or source-local
+`--app-id ID`; do not select the same app twice. IDs are only export selectors:
+the target always allocates new IDs and the plan describes that remapping.
+
 ```powershell
 # Source
 uv run waloader migration app export --name MOVE-APPS `
-  --app APP_ONE --app APP_TWO --include-data --as-admin SOURCE_ADMIN `
+  --app APP_ONE --app-id 42 --include-data --as-admin SOURCE_ADMIN `
   --config config/waloader.toml
 
 # Target, after recursively copying MOVE-APPS into its backups directory
@@ -210,7 +225,7 @@ bash/macOS uses the same arguments with `\` line continuations:
 
 ```bash
 uv run waloader migration app export --name MOVE-APPS \
-  --app APP_ONE --app APP_TWO --include-data --as-admin SOURCE_ADMIN \
+  --app APP_ONE --app-id 42 --include-data --as-admin SOURCE_ADMIN \
   --config config/waloader.toml
 uv run waloader migration app plan MOVE-APPS --as-admin TARGET_ADMIN \
   --owner-map SOURCE_OWNER=TARGET_OWNER --slug-map APP_ONE=APP_ONE_IMPORTED \
