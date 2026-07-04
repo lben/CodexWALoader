@@ -84,6 +84,18 @@ conflicts, and replaced items. CLI app selection uses repeatable `--app` or
 `--all-apps`; see `backup-restore.md` for the exact scope table and mapping
 commands.
 
+The Backups tab exposes the same four scopes. App scopes require an explicit
+multi-selection or **all active and retained apps**. Its table shows selected
+apps, app-data inclusion, purpose, and protection expiry; selecting a protected
+archive explains why normal retention cannot remove it.
+
+The Migration tab exports whole-installation or selected-app migration
+archives, verifies them, and previews target compatibility, prerequisites,
+owner/slug/name mappings, replacements, and conflicts. Import remains
+offline-only because even an app merge requires a stopped controller under the
+archive transaction contract. The UI provides the exact next-step command and
+does not spawn a CLI subprocess.
+
 Applying a restore is intentionally unavailable from the running web process:
 the controller and child apps must be stopped. After reviewing the UI plan,
 stop `waloader serve` and use:
@@ -154,6 +166,15 @@ Apply refuses a live controller. The web workflow uses the same plan and
 authorization but writes a durable request; the foreground supervisor stops
 the UI, releases its controller lease, completes the reset offline, and exits.
 It never replaces its own live database inside a Streamlit rerun.
+
+The Factory reset tab shows deletion counts/paths, preserved categories,
+controller readiness, the mandatory full backup purpose and calculated
+protection expiry, and plan expiry/generation. It has separate password fields
+for planning and applying plus the exact typed confirmation. Accepted requests
+show controlled-shutdown, bootstrap, and protected-backup recovery guidance.
+Passwords are never placed in audit rows, request rows, or CLI arguments; the
+one-time raw plan token exists only in the current administrator session and is
+cleared on sign-out.
 
 Before stopping owned child/Caddy processes or switching state, WALoader creates
 and re-verifies a full `factory-reset` backup. Its `protected_until` is based on

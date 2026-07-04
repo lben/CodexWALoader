@@ -8,12 +8,24 @@ from typing import NoReturn
 
 import streamlit as st
 
-from waloader.domain import Role
+from waloader.domain import (
+    ArchivePurpose,
+    ArchiveScope,
+    ArchiveSelection,
+    Role,
+)
 from waloader.services.authorization import Principal
+from waloader.services.backups import RestorePlan
+from waloader.services.factory_reset import FactoryResetPlan
 from waloader.ui.runtime import UIRuntime
 
 ErrorPresenter = Callable[[Exception], NoReturn]
 _ADMIN_FLASH = "_waloader_admin_flash"
+_RESET_PLAN = "_waloader_factory_reset_plan"
+_RESET_REQUEST = "_waloader_factory_reset_request"
+_RESET_PLAN_PASSWORD = "_waloader_factory_reset_plan_password"
+_RESET_APPLY_PASSWORD = "_waloader_factory_reset_apply_password"
+_RESET_CONFIRMATION = "_waloader_factory_reset_confirmation"
 
 
 def render_admin(
@@ -33,7 +45,9 @@ def render_admin(
             "Apps & health",
             "Caddy",
             "Backups",
+            "Migration",
             "Maintenance",
+            "Factory reset",
             "Diagnostics",
         ]
     )
@@ -50,8 +64,12 @@ def render_admin(
     with tabs[5]:
         _backups(runtime, principal, show_error)
     with tabs[6]:
-        _maintenance(runtime, principal, show_error)
+        _migration(runtime, principal, show_error)
     with tabs[7]:
+        _maintenance(runtime, principal, show_error)
+    with tabs[8]:
+        _factory_reset(runtime, principal, show_error)
+    with tabs[9]:
         _diagnostics(runtime, principal)
 
 
@@ -435,9 +453,43 @@ def _backups(
     show_error: ErrorPresenter,
 ) -> None:
     st.header("Backups and restore planning")
+    scope = st.selectbox(
+        "Backup scope",
+        tuple(ArchiveScope),
+        format_func=lambda item: item.value.replace("-", " ").title(),
+    )
+    app_scope = scope in {ArchiveScope.APPS, ArchiveScope.APPS_WITH_DATA}
+    app_options = tuple(item.slug for item in runtime.administration.apps(principal))
+    all_apps = st.checkbox(
+        "Include all active and retained apps",
+        disabled=not app_scope,
+    )
+    selected_apps = st.multiselect(
+        "Apps to include",
+        app_options,
+        disabled=not app_scope or all_apps,
+    )
+    if scope is ArchiveScope.PLATFORM:
+        st.caption("Platform/admin state only; no child-app records or files.")
+    elif scope is ArchiveScope.APPS:
+        st.caption(
+            "App definitions only; datasets and other mutable app data excluded."
+        )
+    elif scope is ArchiveScope.APPS_WITH_DATA:
+        st.caption("Selected app definitions plus datasets, users, and attachments.")
+    else:
+        st.caption("Complete platform/admin, app definition, and app-data state.")
     if st.button("Create verified backup"):
         try:
-            info = runtime.administration.backup_create(principal)
+            selection = ArchiveSelection(
+                scope,
+                tuple(selected_apps),
+                all_apps=all_apps,
+            )
+            info = runtime.administration.backup_create(
+                principal,
+                selection=selection,
+            )
         except Exception as exc:
             show_error(exc)
         else:
@@ -455,6 +507,11 @@ def _backups(
                 "generation": item.state_generation,
                 "bytes": item.size_bytes,
                 "valid": item.valid,
+                "scope": item.scope.value,
+                "selected apps": ", ".join(item.selected_apps) or "all/none",
+                "app data": item.includes_app_data,
+                "purpose": item.purpose.value,
+                "protected until": item.protected_until or "",
                 "error": item.error,
             }
             for item in backups
@@ -464,6 +521,13 @@ def _backups(
     )
     by_name = {item.name: item for item in backups}
     name = st.selectbox("Backup", tuple(by_name))
+    selected_backup = by_name[name]
+    if selected_backup.protected_until:
+        st.info(
+            "This archive is retention-protected until "
+            f"{selected_backup.protected_until}; normal backup cleanup cannot "
+            "delete it earlier."
+        )
     first, second = st.columns(2)
     if first.button("Verify selected backup", width="stretch"):
         try:
@@ -490,6 +554,130 @@ def _backups(
             st.warning(
                 "Restore application is intentionally offline-only. Stop "
                 "`waloader serve`, then run the confirmed CLI restore command."
+            )
+
+
+def _migration(
+    runtime: UIRuntime,
+    principal: Principal,
+    show_error: ErrorPresenter,
+) -> None:
+    st.header("Portable migration")
+    st.caption(
+        "Exports use the verified archive engine. Import plans are read-only; "
+        "confirmed application remains offline so the live UI never replaces "
+        "its own database or app files."
+    )
+    kind = st.selectbox(
+        "Migration export kind",
+        ("Whole installation", "Selected apps"),
+    )
+    export_name = st.text_input("Migration archive name (optional)")
+    app_options = tuple(item.slug for item in runtime.administration.apps(principal))
+    all_apps = st.checkbox(
+        "Export all active and retained apps",
+        disabled=kind == "Whole installation",
+    )
+    selected_apps = st.multiselect(
+        "Apps to migrate",
+        app_options,
+        disabled=kind == "Whole installation" or all_apps,
+    )
+    include_data = st.checkbox(
+        "Include app data",
+        disabled=kind == "Whole installation",
+    )
+    if st.button("Export migration archive"):
+        try:
+            if kind == "Whole installation":
+                exported = runtime.migrations.export_installation(
+                    principal,
+                    name=export_name or None,
+                )
+            else:
+                exported = runtime.migrations.export_apps(
+                    principal,
+                    app_slugs=selected_apps,
+                    all_apps=all_apps,
+                    include_data=include_data,
+                    name=export_name or None,
+                )
+        except Exception as exc:
+            show_error(exc)
+        else:
+            _flash(f"Migration archive exported: {exported.name}")
+            st.rerun()
+
+    archives = tuple(
+        item
+        for item in runtime.administration.backup_list(principal)
+        if item.valid and item.purpose is ArchivePurpose.MIGRATION
+    )
+    if not archives:
+        st.info("No valid migration archives are available.")
+        return
+    by_name = {item.name: item for item in archives}
+    archive_name = st.selectbox("Migration archive", tuple(by_name))
+    archive = by_name[archive_name]
+    st.json(
+        {
+            "scope": archive.scope.value,
+            "selected_apps": list(archive.selected_apps),
+            "includes_app_data": archive.includes_app_data,
+            "archive_id": archive.archive_id,
+        }
+    )
+    owner_maps = st.text_area(
+        "Owner mappings (one SOURCE=TARGET per line)",
+    )
+    slug_maps = st.text_area(
+        "Slug mappings (one SOURCE=TARGET per line)",
+    )
+    name_maps = st.text_area(
+        "Name mappings (one SOURCE_SLUG=TARGET_NAME per line)",
+    )
+    verify_column, plan_column = st.columns(2)
+    if verify_column.button("Verify migration archive", width="stretch"):
+        try:
+            if archive.scope is ArchiveScope.FULL:
+                runtime.migrations.verify_installation(principal, archive_name)
+            else:
+                runtime.migrations.verify_apps(principal, archive_name)
+        except Exception as exc:
+            show_error(exc)
+        else:
+            st.success("Migration archive structure, checksums, and records are valid.")
+    if plan_column.button("Plan migration import", width="stretch"):
+        try:
+            if archive.scope is ArchiveScope.FULL:
+                plan = runtime.migrations.plan_installation(
+                    principal,
+                    archive_name,
+                )
+            else:
+                plan = runtime.migrations.plan_apps(
+                    principal,
+                    archive_name,
+                    owner_map=_mapping_lines(owner_maps),
+                    slug_map=_mapping_lines(slug_maps),
+                    name_map=_mapping_lines(name_maps),
+                )
+        except Exception as exc:
+            show_error(exc)
+        else:
+            st.json(_restore_preview(plan))
+            if plan.import_plan is not None and plan.import_plan.applicable:
+                st.success("The migration plan is applicable.")
+            else:
+                st.warning(
+                    "Resolve every reported conflict and create a fresh plan "
+                    "before importing."
+                )
+            st.warning(
+                "Stop `waloader serve`, then run the matching confirmed "
+                "`waloader migration ... import` command with the same mappings. "
+                "Add `--prepare` to build and test current environments before "
+                "commit."
             )
 
 
@@ -532,6 +720,128 @@ def _maintenance(
                     )
 
 
+def _factory_reset(
+    runtime: UIRuntime,
+    principal: Principal,
+    show_error: ErrorPresenter,
+) -> None:
+    st.header("Administrator factory reset")
+    st.error(
+        "Factory reset removes every platform account and all child-app state. "
+        "A verified full backup is mandatory before any destructive switch."
+    )
+    st.write(
+        "Preserved: all backup archives, installed WALoader code, static "
+        "TOML/environment configuration, uv cache, and opaque private "
+        "prerequisite references."
+    )
+    st.caption(
+        "The protected backup retention is "
+        f"{runtime.config.retention.factory_reset_backup_days} days."
+    )
+    controller = runtime.administration.controller(principal)
+    if controller.running:
+        st.info(
+            "The supervisor is ready for controlled shutdown. It will stop this "
+            "UI, release the controller, create and verify the protected backup, "
+            "then complete the reset offline."
+        )
+    else:
+        st.warning(
+            "The controller is not running. Start with `waloader serve` for the "
+            "web workflow, or use the offline factory-reset CLI."
+        )
+    pending_request = st.session_state.get(_RESET_REQUEST)
+    if isinstance(pending_request, str):
+        st.success(f"Factory-reset request {pending_request} was accepted.")
+        st.info(
+            "Waiting for controlled supervisor shutdown. After completion, run "
+            "`waloader admin bootstrap`; restore the protected full backup if "
+            "recovery is required."
+        )
+
+    with st.form("factory-reset-plan"):
+        planning_password = st.text_input(
+            "Current administrator password for reset plan",
+            type="password",
+            key=_RESET_PLAN_PASSWORD,
+        )
+        create_plan = st.form_submit_button("Create factory-reset plan")
+    if create_plan:
+        try:
+            plan = runtime.factory_reset.plan(
+                principal,
+                password=planning_password,
+            )
+        except Exception as exc:
+            show_error(exc)
+        else:
+            st.session_state[_RESET_PLAN] = plan
+            st.session_state.pop(_RESET_REQUEST, None)
+            st.rerun()
+
+    plan_value = st.session_state.get(_RESET_PLAN)
+    if not isinstance(plan_value, FactoryResetPlan):
+        st.info(
+            "Reauthenticate to create a ten-minute, state-bound reset plan. "
+            "No reset can be queued without it."
+        )
+        return
+    st.subheader("Current reset plan")
+    st.json(
+        {
+            "plan_id": plan_value.plan_id,
+            "state_generation": plan_value.state_generation,
+            "expires_at": plan_value.expires_at,
+            "mandatory_backup": {
+                "scope": "full",
+                "purpose": "factory-reset",
+                "protected_until": plan_value.protected_until,
+            },
+            "delete_counts": dict(plan_value.delete_counts),
+            "delete_paths": list(plan_value.delete_paths),
+            "preserved": list(plan_value.preserved),
+        }
+    )
+    st.warning(
+        "Review the plan above. Any intervening state change makes it stale. "
+        f'Type exactly "{plan_value.confirmation_phrase}" below.'
+    )
+    with st.form("factory-reset-apply"):
+        apply_password = st.text_input(
+            "Current administrator password for reset apply",
+            type="password",
+            key=_RESET_APPLY_PASSWORD,
+        )
+        phrase = st.text_input(
+            "Factory-reset confirmation phrase",
+            key=_RESET_CONFIRMATION,
+        )
+        queue_reset = st.form_submit_button("Queue factory reset")
+    if queue_reset:
+        try:
+            request = runtime.factory_reset.request_online(
+                principal,
+                plan_token=plan_value.token,
+                confirmation=phrase,
+                password=apply_password,
+            )
+        except Exception as exc:
+            show_error(exc)
+        else:
+            st.session_state[_RESET_REQUEST] = request.request_id
+            st.session_state.pop(_RESET_PLAN, None)
+            st.success(
+                f"Factory-reset request {request.request_id} accepted for "
+                "controlled offline completion."
+            )
+            st.info(
+                "The UI will disconnect. After reset, bootstrap a new "
+                "administrator. The protected backup and recovery metadata "
+                "remain available."
+            )
+
+
 def _diagnostics(runtime: UIRuntime, principal: Principal) -> None:
     st.header("Diagnostics and audit")
     diagnostics = runtime.administration.diagnostics(principal)
@@ -552,3 +862,52 @@ def _diagnostics(runtime: UIRuntime, principal: Principal) -> None:
 
 def _flash(message: str) -> None:
     st.session_state[_ADMIN_FLASH] = message
+
+
+def _mapping_lines(value: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for raw in value.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        source, separator, target = line.partition("=")
+        if (
+            not separator
+            or not source.strip()
+            or not target.strip()
+            or source != source.strip()
+            or target != target.strip()
+        ):
+            raise ValueError("migration mappings must use one SOURCE=TARGET per line")
+        key = source.casefold()
+        if key in {item.casefold() for item in result}:
+            raise ValueError("migration mapping contains a duplicate source")
+        result[source] = target
+    return result
+
+
+def _restore_preview(plan: RestorePlan) -> dict[str, object]:
+    backup = plan.backup
+    import_plan = plan.import_plan
+    return {
+        "archive": backup.name,
+        "scope": backup.scope.value,
+        "target_data_dir": str(plan.target_data_dir),
+        "safety_backup_required": plan.safety_backup_required,
+        "external_prerequisites": list(plan.external_prerequisites),
+        "replaced_items": list(plan.replaced_items),
+        "applicable": import_plan.applicable if import_plan is not None else True,
+        "conflicts": (
+            [
+                {
+                    "kind": item.kind,
+                    "source": item.source_value,
+                    "target": item.target_value,
+                    "resolution": item.resolution_required,
+                }
+                for item in import_plan.conflicts
+            ]
+            if import_plan is not None
+            else []
+        ),
+    }

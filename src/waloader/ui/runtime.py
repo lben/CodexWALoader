@@ -24,8 +24,12 @@ from waloader.services.backups import BackupService, RestoreService
 from waloader.services.caddy import CaddyService
 from waloader.services.controller_requests import ControllerRequestService
 from waloader.services.datasets import DatasetService
-from waloader.services.factory_reset import recover_interrupted_factory_reset
+from waloader.services.factory_reset import (
+    FactoryResetService,
+    recover_interrupted_factory_reset,
+)
 from waloader.services.health import HealthService
+from waloader.services.migrations import MigrationService
 from waloader.services.ports import PortAllocator
 from waloader.services.processes import ProcessManager
 
@@ -46,6 +50,8 @@ class UIRuntime:
     platform_users: PlatformUserAdminService
     configuration: ConfigurationAdminService
     administration: AdminOperationsService
+    migrations: MigrationService
+    factory_reset: FactoryResetService
     sdk_project_dir: Path
 
 
@@ -77,6 +83,8 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
         caddy=caddy,
     )
     backups = BackupService(database, config)
+    restores = RestoreService(database, config)
+    sdk_project_dir = resolve_sdk_project_dir()
     return UIRuntime(
         config=config,
         database=database,
@@ -87,7 +95,7 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
         datasets=DatasetService(database, config),
         app_users=AppUserService(database, config),
         backups=backups,
-        restores=RestoreService(database, config),
+        restores=restores,
         caddy=caddy,
         platform_users=PlatformUserAdminService(database),
         configuration=ConfigurationAdminService(database, config_path),
@@ -99,7 +107,24 @@ def build_runtime(config_path: Path | None = None) -> UIRuntime:
             health=health,
             caddy=caddy,
             backups=backups,
-            restores=RestoreService(database, config),
+            restores=restores,
         ),
-        sdk_project_dir=resolve_sdk_project_dir(),
+        migrations=MigrationService(
+            database,
+            config,
+            platform,
+            sdk_project_dir=sdk_project_dir,
+            backups=backups,
+            restores=restores,
+            ports=ports,
+        ),
+        factory_reset=FactoryResetService(
+            database,
+            config,
+            platform,
+            backups=backups,
+            processes=processes,
+            caddy=caddy,
+        ),
+        sdk_project_dir=sdk_project_dir,
     )

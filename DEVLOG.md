@@ -572,3 +572,37 @@ This file is append-only. New entries are added at the end.
 - Private-path review: no repository `private/` content was enumerated or read.
 - Next action: expose the shared archive/migration/reset services through
   complete administrator UI workflows and Streamlit AppTest coverage.
+
+## 2026-07-03 — G002 Stage 4: administration recovery workflows
+
+- Shared runtime: Added migration and factory-reset services to the same
+  authorized UI service graph used by CLI/runtime code, sharing backup,
+  restore, port, process, Caddy, and SDK dependencies. No UI operation invokes
+  a shell or CLI subprocess.
+- Scoped archives: The Backups tab now selects full/platform/apps/
+  apps-with-data scopes and selected versus all active/retained apps. The table
+  shows scope, app selection, app-data inclusion, purpose, validity, and
+  protection expiry; protected selections explain retention behavior.
+- Migration: The new Migration tab exports whole or selected-app archives,
+  verifies them, accepts explicit owner/slug/name mapping lines, and renders
+  applicability, conflicts, prerequisites, replacement items, and the safe
+  offline import/preparation next step.
+- Factory reset: The new tab shows deletion counts/paths, preserved categories,
+  controller readiness, mandatory full backup/protection expiry, plan
+  generation/expiry, separate password reauthentication, and exact
+  confirmation. Apply queues the durable request and explains controlled UI
+  shutdown, post-reset bootstrap, and protected-backup recovery. Raw plan/
+  password/confirmation session state clears on sign-out.
+- UI evidence: Streamlit AppTest covers scoped-backup success and invalid empty
+  selection, protected archive display, migration empty/conflict/applicable
+  states and verification, reset wrong-password denial, accepted request,
+  stale-plan rejection, and injected request failure. The complete 14-test UI
+  module passed.
+- Validation:
+  - Full safe suite: 248 passed, 1 optional integration skipped, 1
+    sandbox-denied socket test deselected, 85.29% coverage.
+  - Formatting, lint, strict typing, docs/CLI consistency, and diff whitespace
+    checks passed.
+- Private-path review: no repository `private/` content was enumerated or read.
+- Next action: complete the G002 audit, packaging and native-available recovery
+  gates, then run rendered desktop/mobile/accessibility browser verification.

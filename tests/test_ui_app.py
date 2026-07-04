@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -7,11 +8,14 @@ from typing import Any, ClassVar
 from argon2 import PasswordHasher
 from streamlit.testing.v1 import AppTest
 
+from waloader.config import load_config
 from waloader.db import AppRepository, Database, UserRepository
-from waloader.domain import Role
+from waloader.domain import ArchivePurpose, ArchiveScope, Role
 from waloader.platform import current_platform
 from waloader.services.app_operations import AppOperationService
 from waloader.services.auth import PasswordService
+from waloader.services.backups import BackupService
+from waloader.services.factory_reset import FactoryResetError
 from waloader.services.maintenance import AppLifecycleService
 from waloader.services.ports import PortAllocator
 from waloader.services.processes import ProcessManager
@@ -638,3 +642,228 @@ def test_admin_caddy_controls_use_authorized_operator_service(
     at = element(at.button, "Stop Caddy").click().run()
     assert any("process stopped" in item.value for item in at.success)
     assert FakeCaddy.running is False
+
+
+def test_admin_scoped_backup_protection_and_validation_states(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    database, admin_id = setup_user(
+        tmp_path,
+        monkeypatch,
+        username="admin",
+        password="administrator password",
+        role=Role.ADMIN,
+    )
+    AppRepository(database).create(
+        owner_id=admin_id,
+        name="Scoped sample",
+        slug="scoped-sample",
+    )
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(at.selectbox, "Backup scope").set_value(ArchiveScope.APPS)
+    at = at.run()
+    at = element(at.button, "Create verified backup").click().run()
+    assert any("operation could not" in item.value.lower() for item in at.error)
+    assert any("requires either selected apps" in item.value for item in at.code)
+
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(at.selectbox, "Backup scope").set_value(ArchiveScope.APPS)
+    at = at.run()
+    element(at.multiselect, "Apps to include").set_value(["scoped-sample"])
+    at = element(at.button, "Create verified backup").click().run()
+    assert any("Verified backup created" in item.value for item in at.success)
+
+    config = load_config()
+    BackupService(database, config).create(
+        name="protected-ui",
+        purpose=ArchivePurpose.FACTORY_RESET,
+        protected_until=datetime.now(UTC) + timedelta(days=30),
+    )
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(at.selectbox, "Backup").set_value("protected-ui")
+    at = at.run()
+    assert any("retention-protected" in item.value for item in at.info)
+
+
+def test_admin_migration_empty_conflict_and_applicable_plan_states(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    database, admin_id = setup_user(
+        tmp_path,
+        monkeypatch,
+        username="admin",
+        password="administrator password",
+        role=Role.ADMIN,
+    )
+    AppRepository(database).create(
+        owner_id=admin_id,
+        name="Migration sample",
+        slug="migration-sample",
+    )
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    assert any("No valid migration archives" in item.value for item in at.info)
+    element(at.selectbox, "Migration export kind").set_value("Selected apps")
+    at = at.run()
+    element(at.multiselect, "Apps to migrate").set_value(["migration-sample"])
+    element(at.text_input, "Migration archive name (optional)").input("ui-migration")
+    at = element(at.button, "Export migration archive").click().run()
+    assert any("Migration archive exported" in item.value for item in at.success)
+
+    at = element(at.button, "Verify migration archive").click().run()
+    assert any("records are valid" in item.value for item in at.success)
+    at = element(at.button, "Plan migration import").click().run()
+    assert any("Resolve every reported conflict" in item.value for item in at.warning)
+
+    element(
+        at.text_area,
+        "Owner mappings (one SOURCE=TARGET per line)",
+    ).input("admin=admin")
+    element(
+        at.text_area,
+        "Slug mappings (one SOURCE=TARGET per line)",
+    ).input("migration-sample=migration-copy")
+    element(
+        at.text_area,
+        "Name mappings (one SOURCE_SLUG=TARGET_NAME per line)",
+    ).input("migration-sample=Migration Copy")
+    at = element(at.button, "Plan migration import").click().run()
+    assert any(
+        "migration plan is applicable" in item.value.lower() for item in at.success
+    )
+
+
+def _insert_live_controller(database: Database) -> None:
+    now = datetime.now(UTC)
+    with database.transaction(immediate=True) as connection:
+        connection.execute(
+            """
+            INSERT INTO controller_leases(name, owner_id, heartbeat_at, expires_at)
+            VALUES ('controller', 'test-controller', ?, ?)
+            """,
+            (
+                now.isoformat().replace("+00:00", "Z"),
+                (now + timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+            ),
+        )
+        Database.touch_state(connection)
+
+
+def test_admin_factory_reset_success_denial_and_stale_states(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    database, admin_id = setup_user(
+        tmp_path,
+        monkeypatch,
+        username="admin",
+        password="administrator password",
+        role=Role.ADMIN,
+    )
+    AppRepository(database).create(
+        owner_id=admin_id,
+        name="Reset sample",
+        slug="reset-sample",
+    )
+    _insert_live_controller(database)
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(
+        at.text_input,
+        "Current administrator password for reset plan",
+    ).input("wrong password")
+    at = element(at.button, "Create factory-reset plan").click().run()
+    assert any("operation could not" in item.value.lower() for item in at.error)
+    assert any("reauthentication failed" in item.value for item in at.code)
+
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(
+        at.text_input,
+        "Current administrator password for reset plan",
+    ).input("administrator password")
+    at = element(at.button, "Create factory-reset plan").click().run()
+    assert any("Current reset plan" in item.value for item in at.subheader)
+    element(
+        at.text_input,
+        "Current administrator password for reset apply",
+    ).input("administrator password")
+    element(at.text_input, "Factory-reset confirmation phrase").input("RESET WALOADER")
+    at = element(at.button, "Queue factory reset").click().run()
+    assert any("accepted for controlled" in item.value for item in at.success)
+    with database.connect() as connection:
+        request = connection.execute(
+            "SELECT status FROM factory_reset_requests"
+        ).fetchone()
+    assert request["status"] == "pending"
+
+    # Use an independent state for stale-plan behavior.
+    stale_root = tmp_path / "stale"
+    stale_database, stale_admin_id = setup_user(
+        stale_root,
+        monkeypatch,
+        username="stale-admin",
+        password="administrator password",
+        role=Role.ADMIN,
+    )
+    _insert_live_controller(stale_database)
+    at = login(new_app_test(), "stale-admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(
+        at.text_input,
+        "Current administrator password for reset plan",
+    ).input("administrator password")
+    at = element(at.button, "Create factory-reset plan").click().run()
+    AppRepository(stale_database).create(
+        owner_id=stale_admin_id,
+        name="Changed",
+        slug="changed",
+    )
+    element(
+        at.text_input,
+        "Current administrator password for reset apply",
+    ).input("administrator password")
+    element(at.text_input, "Factory-reset confirmation phrase").input("RESET WALOADER")
+    at = element(at.button, "Queue factory reset").click().run()
+    assert any("state changed" in item.value for item in at.code)
+
+
+def test_admin_factory_reset_injected_request_failure_is_visible(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    database, _admin_id = setup_user(
+        tmp_path,
+        monkeypatch,
+        username="admin",
+        password="administrator password",
+        role=Role.ADMIN,
+    )
+    _insert_live_controller(database)
+    at = login(new_app_test(), "admin", "administrator password")
+    at = element(at.radio, "Navigation").set_value("Administration").run()
+    element(
+        at.text_input,
+        "Current administrator password for reset plan",
+    ).input("administrator password")
+    at = element(at.button, "Create factory-reset plan").click().run()
+
+    def fail_request(*_args: object, **_kwargs: object) -> object:
+        raise FactoryResetError("injected queue failure")
+
+    monkeypatch.setattr(
+        "waloader.services.factory_reset.FactoryResetService.request_online",
+        fail_request,
+    )
+    element(
+        at.text_input,
+        "Current administrator password for reset apply",
+    ).input("administrator password")
+    element(at.text_input, "Factory-reset confirmation phrase").input("RESET WALOADER")
+    at = element(at.button, "Queue factory reset").click().run()
+    assert any("injected queue failure" in item.value for item in at.code)

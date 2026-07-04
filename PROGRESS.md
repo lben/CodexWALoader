@@ -3,9 +3,9 @@
 ## Current state
 
 - Goal: `G002 — Portable migration, scoped backups, and factory reset`
-- Current stage: Stage 4 — Admin UI and operator workflows
-- Phase: scoped archive, migration, protected-backup, and reset UI workflows
-- Last completed stage: G002 Stage 3 — Factory-reset service and CLI
+- Current stage: Stage 5 — Documentation and release hardening
+- Phase: requirement audit, packaging/recovery gates, and rendered browser QA
+- Last completed stage: G002 Stage 4 — Admin UI and operator workflows
 
 ## G002 stage checklist
 
@@ -13,21 +13,22 @@
 - [x] Stage 1 — Scoped backup and restore
 - [x] Stage 2 — Portable migration
 - [x] Stage 3 — Factory-reset service and CLI
-- [ ] Stage 4 — Admin UI and operator workflows
+- [x] Stage 4 — Admin UI and operator workflows
 - [ ] Stage 5 — Documentation and release hardening
 
 ## Active acceptance criteria
 
-- Add complete scoped-backup selectors, archive protection explanations, and
-  migration verify/plan/import previews to the Administration UI.
-- Add reauthenticated factory-reset planning, exact confirmation, durable
-  supervisor handoff, shutdown/recovery guidance, and progress states.
-- Cover UI success, denial, validation, empty/conflict, stale-plan, and
-  service-failure states with Streamlit AppTest.
+- Complete the requirement-by-requirement G002 documentation/implementation
+  audit and close any evidence gaps.
+- Run fresh/G001 schema, old/new archive, scoped recovery, cross-root
+  migration, factory-reset, packaging/fresh-install, docs/CLI, and secret/path
+  gates.
+- Run authorized rendered desktop/mobile browser and accessibility checks at
+  `http://127.0.0.1:8512`, then record release evidence.
 
 ## Last validation
 
-G002 Stage 3 passed on macOS 26.5.1 with Python 3.12.2:
+G002 Stage 4 passed on macOS 26.5.1 with Python 3.12.2:
 
 ```text
 ./.venv/bin/ruff format --check .
@@ -36,15 +37,14 @@ G002 Stage 3 passed on macOS 26.5.1 with Python 3.12.2:
 ./.venv/bin/pytest -q -k 'not test_port_probe_detects_occupied_port'
 ```
 
-Result: bound/re-authenticated/expiring plans, exact typed confirmation,
-one-time replay protection, protected full backup, verified owned process/Caddy
-shutdown, staged fresh schema, bootstrap requirement, durable reset outcome,
-and journaled rollback/restart recovery passed. Backup creation, backup
-verification, process, and mid-switch failures preserve the original
-installation; the protected archive restores it. CLI and controlled supervisor
-completion passed. The full safe suite passed 244 tests with 1 optional
-integration skip and 1 sandbox-denied socket test deselected, at 85.24%
-coverage.
+Result: Administration now exposes all four backup scopes and selected/all-app
+rules, complete archive/protection metadata, migration export/verify/conflict
+planning, and the two-step reauthenticated factory-reset plan/controlled
+shutdown request. Streamlit AppTest covers success, denial, invalid selection,
+empty migration state, conflict/applicable plans, stale reset plans, and
+injected queue failure. Sensitive reset session state clears on sign-out. The
+full safe suite passed 248 tests with 1 optional integration skip and 1
+sandbox-denied socket test deselected, at 85.29% coverage.
 
 ## External evidence
 

@@ -83,6 +83,12 @@ administrator identity. Creation and verification enforce
 `archives.max_archive_mb`, `archives.max_files`, and
 `archives.max_record_rows`.
 
+The Administration Backups tab exposes the same scopes and selected/all-app
+rules. Its archive table includes scope, selected apps, app-data inclusion,
+purpose, and protection expiry. Restore and migration application remain
+offline; the web views verify and plan through the same services without
+starting a shell command.
+
 ## Restore safety
 
 Restore requires the controller and every recorded child process to be stopped.

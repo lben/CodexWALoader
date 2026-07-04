@@ -33,6 +33,13 @@ _TOKEN = "_waloader_platform_token"
 _VIEW = "_waloader_view"
 _APP = "_waloader_selected_app"
 _FLASH = "_waloader_flash"
+_SENSITIVE_ADMIN_STATE = (
+    "_waloader_factory_reset_plan",
+    "_waloader_factory_reset_request",
+    "_waloader_factory_reset_plan_password",
+    "_waloader_factory_reset_apply_password",
+    "_waloader_factory_reset_confirmation",
+)
 _USER_ERRORS = (
     AppServiceError,
     AdministrationError,
@@ -95,6 +102,7 @@ def _principal(runtime: UIRuntime) -> Principal | None:
     principal = runtime.authentication.validate_session(token)
     if principal is None:
         st.session_state.pop(_TOKEN, None)
+        _clear_sensitive_admin_state()
     return principal
 
 
@@ -149,6 +157,7 @@ def _sidebar(runtime: UIRuntime, principal: Principal) -> None:
     )
     if st.sidebar.button("Sign out", width="stretch"):
         token = st.session_state.pop(_TOKEN, None)
+        _clear_sensitive_admin_state()
         if isinstance(token, str):
             runtime.authentication.revoke_session(token, actor_id=principal.user_id)
         st.rerun()
@@ -746,6 +755,11 @@ def _show_flash() -> None:
     message = st.session_state.pop(_FLASH, None)
     if isinstance(message, str):
         st.success(message)
+
+
+def _clear_sensitive_admin_state() -> None:
+    for key in _SENSITIVE_ADMIN_STATE:
+        st.session_state.pop(key, None)
 
 
 def _select_app(app_id: int) -> None:
